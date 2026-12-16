@@ -12,11 +12,11 @@ if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
     return result.Status == "received" ? 0 : 1;
 }
 
-if (args is not (["collect" or "publish" or "serve" or "discover" or "expire"] or
-    ["collect" or "publish" or "discover" or "expire", "--once"]) ||
+if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify"] or
+    ["collect" or "publish" or "discover" or "expire" or "notify", "--once"]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire, notify or serve.");
     return 2;
 }
 var settings = new NpgsqlConnectionStringBuilder(connection);
@@ -58,8 +58,15 @@ using var transport = FeedClient.CreateTransport();
 var client = new FeedClient(transport, TimeProvider.System);
 var queue = new FeedQueue(data);
 var directories = new DiscoverySources(transport);
+async Task<string> Notify(CancellationToken cancel)
+{
+    await using var command = data.CreateCommand("SELECT alerts.process_next()");
+    return (string)(await command.ExecuteScalarAsync(cancel))!;
+}
+
 Task<string> Next(CancellationToken cancel) => args[0] switch
 {
+    "notify" => Notify(cancel),
     "collect" => queue.CollectNext(client, cancel),
     "expire" => PostgresPublisher.ExpireFieldsAsync(data, cancel),
     "discover" => directories.Refresh(data, cancel),
@@ -70,7 +77,8 @@ if (args.Length == 2)
 {
     var status = await Next(CancellationToken.None);
     Console.WriteLine(status);
-    return status is "idle" or "queued" or "published" or "unchanged" or "imported" or "expired" ? 0 : 1;
+    return status is "idle" or "queued" or "published" or "unchanged" or "imported" or "expired"
+        or "notified" or "evaluated" ? 0 : 1;
 }
 
 var builder = Host.CreateApplicationBuilder();

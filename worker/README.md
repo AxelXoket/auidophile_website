@@ -25,6 +25,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [009](../database/009_research.sql) | [Premium jobs](../services/intelligence/README.md), event history, and cost reservations |
 | [010](../database/010_evidence.sql) | [Field evidence](../services/publication/README.md#evidence-and-revisions), review decisions and current hardware revisions |
 | [011](../database/011_browse.sql) | [Catalog paging](../services/public-api/README.md#paging-and-filters) and indexed search keys. The migration creates the bundled PostgreSQL `pg_trgm` extension in a dedicated schema. |
+| [012](../database/012_alerts.sql) | [Watches and in-app notifications](../services/accounts/README.md#watches-and-notifications) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -34,6 +35,8 @@ Give each process its own login role and `CATALOG_DATABASE`. Keep credentials ou
 | `discover` | `catalog_ingestion` | Refresh approved directory candidates for private review |
 | `collect` | `catalog_ingestion` | Fetch a due source and queue its validated contents |
 | `publish` | `catalog_projection` | Check the source version and rights again, then update the projection |
+| `expire` | `catalog_projection` | Remove expired field evidence |
+| `notify` | `catalog_alerts` | Evaluate one due Premium watch per transaction |
 | `serve` | `catalog_reader` | Serve the read-only catalog on loopback |
 
 Build from the repository root. Run the last three commands in separate processes, each with its role's connection string.
@@ -49,6 +52,14 @@ dotnet worker/bin/Debug/net10.0/CatalogWorker.dll serve
 `collect --once` and `publish --once` process at most one job. They return `idle` if no job is available. The continuous worker waits one second when idle and five seconds after a database error. Stop a worker with Ctrl+C. Pending jobs survive a restart when the database persists.
 
 `serve` listens on `127.0.0.1:5080` by default. Set `CATALOG_PORT=0` to select a free port. The first output line gives the listening address. Point `CATALOG_PHOTOS` to the directory containing [reviewed originals](../services/ingestion/README.md#product-photos). Feed images require separate review. The public catalog API does not handle account sessions.
+
+## In-App Notifications
+
+Set `CATALOG_DATABASE` to the separate `catalog_alerts` connection. Run `dotnet run --project worker --no-restore -- notify` for continuous processing or append `--once` for a single watch. A pass returns `idle`, `evaluated` or `notified`. The next check for that watch is due after one minute. The worker cannot read account tables or deliver external messages.
+
+Current offers require read, storage, commercial display and notification rights. The inbox checks eligibility again before returning any notification. The synthetic demo grant excludes notifications.
+
+Launch, product updates, recurring issues, firmware and promotion dates require a separate review. A publisher registers the SHA-256 digest of each topic document with `projection.record_receipt` for that source and variant. A reviewer with `catalog_rights` checks both documents and their effective dates outside the service, then calls `rights.approve_notice` with both digests. A feed alone cannot approve a topic. Changes to either feed, grant, evidence expiry or product identity can suppress a notification. There is no automated claim that a document supports the topic based only on its hash.
 
 ## Directory Discovery
 

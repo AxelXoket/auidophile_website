@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.2.0
+  version: 1.3.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -371,19 +371,90 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
         '404': { description: Job not found in this account. }
   /api/v1/watchlist:
-    post:
-      operationId: addPriceAlert
-      description: Premium only. Processing is not connected. No work or charges are created.
-      parameters:
-        - { $ref: '#/components/parameters/Csrf' }
+    get:
+      operationId: listWatches
       responses:
+        '200':
+          description: Active and paused watches for this Premium account.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - { $ref: '#/components/schemas/Watch' }
+                    - type: object
+                      required: [id, paused]
+                      properties:
+                        id: { type: string, format: uuid }
+                        paused: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: addPriceAlert
+      description: Create a Premium watch or change the threshold for an existing watch. Saving a paused watch resumes it.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/Watch' }
+              unevaluatedProperties: false
+      responses:
+        '200': { $ref: '#/components/responses/WatchReceipt' }
+        '201': { $ref: '#/components/responses/WatchReceipt' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unknown product. }
+        '415': { description: A JSON body is required. }
+        '422': { description: Invalid watch or destination. }
+        '429': { $ref: '#/components/responses/Limited' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/watchlist/{id}:
+    delete:
+      operationId: cancelWatch
+      parameters:
+        - { $ref: '#/components/parameters/WatchKey' }
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Removed the watch and its current notification. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Watch not found in this account. }
+  /api/v1/notifications:
+    get:
+      operationId: listNotifications
+      responses:
+        '200':
+          description: Current in-app notifications after checking account and source permissions.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/notifications/{id}/read:
+    put:
+      operationId: readNotification
+      parameters:
+        - { $ref: '#/components/parameters/WatchKey' }
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Marked the current notification as read. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Notification unavailable in this account. }
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: __Host-session }
   parameters:
+    WatchKey:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     Csrf:
       in: header
       name: X-CSRF-Token
@@ -391,6 +462,14 @@ components:
       required: true
       schema: { type: string, minLength: 1 }
   responses:
+    WatchReceipt:
+      description: The watch identifier for this account.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id]
+            properties: { id: { type: string, format: uuid } }
     Job:
       description: New job (202) or a replay of the same request (200).
       headers:
@@ -414,6 +493,55 @@ components:
     Forbidden: { description: Missing Premium access or invalid anti-forgery token. }
     Unavailable: { description: Operation unavailable. }
   schemas:
+    WatchDestination:
+      type: object
+      additionalProperties: false
+      required: [market, shipTo, currency]
+      properties:
+        market: { type: string, pattern: '^[A-Z]{2}$' }
+        shipTo: { type: string, pattern: '^[A-Z]{2}$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+    Watch:
+      type: object
+      required: [variantId, topic, destination]
+      properties:
+        variantId: { type: string, minLength: 1, maxLength: 128 }
+        topic: { enum: [price, restock, alternative, launch, update, issue, firmware, promotion-start, promotion-end] }
+        destination: { $ref: '#/components/schemas/WatchDestination' }
+        seller: { type: [string, 'null'], pattern: '^[a-zA-Z0-9_.-]{1,128}$' }
+        alternative: { type: [string, 'null'], minLength: 1, maxLength: 128 }
+        maximum: { type: [number, 'null'], exclusiveMinimum: 0, maximum: 1000000000, multipleOf: 0.0001 }
+      allOf:
+        - if: { properties: { topic: { const: price } } }
+          then: { required: [maximum], properties: { maximum: { type: number } } }
+          else: { properties: { maximum: { type: 'null' } } }
+        - if: { properties: { topic: { const: alternative } } }
+          then: { required: [alternative], properties: { alternative: { type: string } } }
+          else: { properties: { alternative: { type: 'null' } } }
+    Notification:
+      type: object
+      required: [id, watchId, variantId, topic, destination, occurredAt, read, details]
+      properties:
+        id: { type: string, format: uuid }
+        watchId: { type: string, format: uuid }
+        variantId: { type: string }
+        alternative: { type: [string, 'null'] }
+        topic: { $ref: '#/components/schemas/Watch/properties/topic' }
+        destination: { $ref: '#/components/schemas/WatchDestination' }
+        occurredAt: { type: string, format: date-time }
+        read: { type: boolean }
+        details:
+          type: object
+          required: [source]
+          properties:
+            source: { type: string }
+            total: { type: number }
+            observedAt: { type: string, format: date-time }
+            alternativeSource: { type: [string, 'null'] }
+            alternativeTotal: { type: [number, 'null'] }
+            maker: { type: string }
+            startsAt: { type: string, format: date-time }
+            endsAt: { type: string, format: date-time }
     Question:
       type: object
       additionalProperties: false

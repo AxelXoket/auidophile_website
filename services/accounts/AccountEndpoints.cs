@@ -33,7 +33,7 @@ internal static class AccountEndpoints
 
         var premium = Protected(premiumOnly: true);
         ResearchEndpoints.Map(premium);
-        premium.MapPost("/watchlist", () => Results.Problem(statusCode: 503));
+        WatchEndpoints.Map(premium);
     }
 
     private static async Task<IResult> List(AccountSession session, CancellationToken cancel)

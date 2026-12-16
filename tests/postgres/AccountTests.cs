@@ -126,7 +126,8 @@ public sealed partial class CatalogTests
         await Execute(admin, "UPDATE accounts.member SET premium_until = now() + interval '1 hour'");
         Assert.Equal("premium", (string?)(await Request(client, HttpMethod.Get, "me", 200))!["plan"]);
         await Request(client, HttpMethod.Put, "collection/s12-pro", 204, auth.Token);
-        foreach (var (verb, path) in PaidRoutes) await Request(client, verb, path, 503, auth.Token);
+        foreach (var (verb, path) in PaidRoutes)
+            await Request(client, verb, path, path == "watchlist" ? 415 : 503, auth.Token);
         await Execute(admin, "UPDATE accounts.member SET premium_until = now()");
         foreach (var (verb, path) in PaidRoutes) await Request(client, verb, path, 403, auth.Token);
         Assert.Single((await Request(client, HttpMethod.Get, "collection", 200))!.AsArray());

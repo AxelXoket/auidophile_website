@@ -7,9 +7,32 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 | Public catalog and temporary comparisons | Available | Available | Available |
 | Add, list, and remove items in a personal collection | 401 | Available | Available |
 | Chat and research jobs, reports and status events | 401 | 403 | [Requires a processing policy](../intelligence/README.md) |
-| Price tracking | 401 | 403 | 503 |
+| Watches and in-app notifications | 401 | 403 | [Available](#watches-and-notifications) |
 
 The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
+
+## Watches and Notifications
+
+Apply [012](../../database/012_alerts.sql) and run the [notification worker](../../worker/README.md#in-app-notifications) using a separate database role. The account service accepts up to 100 watches per Premium member. Use the session cookie and the CSRF token from `GET /api/v1/me` for writes. Example body for `POST /api/v1/watchlist` follows.
+
+```json
+{
+  "variantId": "ananda-stealth",
+  "destination": { "market": "DE", "shipTo": "FR", "currency": "EUR" },
+  "topic": "price",
+  "maximum": 515
+}
+```
+
+The first request returns 201 and an ID. Sending the same product, destination, topic, seller and alternative again returns 200 with that ID. A new maximum replaces the old threshold. A seller filter uses the source identifier. Only `price` accepts a maximum. Only `alternative` accepts a second product ID. For other topics see the [contract](../../contracts/accounts-api.yaml).
+
+- `GET /api/v1/watchlist` lists the current account's watches. `DELETE /api/v1/watchlist/{id}` also removes the notification.
+- `GET /api/v1/notifications` shows at most one current notification per watch. `PUT /api/v1/notifications/{id}/read` marks it as read. The ID changes on a new transition.
+- A price watch uses the total including shipping and tax. An alternative must cost less for the same destination. Restock needs a confirmed zero followed by available stock. Missing data never counts as a deal.
+- Premium expiry blocks delivery. A renewed account resumes a paused watch by saving it again. Account deletion removes the watches. Free collections remain independent of subscription status.
+- A missing or replaced model hides the notification immediately. The next worker pass pauses the watch. Review both models before saving it again.
+
+The [integration tests](../../tests/postgres/WatchTests.cs) use synthetic products, local HTTPS and PostgreSQL. No external email, push or payment provider is involved.
 
 ## Local Verification
 
