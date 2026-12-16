@@ -1,12 +1,12 @@
-# Katalog API
+# Catalog API
 
-[Sözleşmede](../../contracts/public-api.yaml) yer alan her işlem için dil, satıcı pazarı, teslimat hedefi ve para birimi ayrı gönderilir. Örnek bağlam `lang=tr&market=DE&shipTo=FR&currency=EUR`. Ülke ve para kodları biçim açısından doğrulanır. Veri bulunmayan bir bağlamda teklif listesi boştur. Kur dönüşümü yapılmaz.
+Pass the language, seller market, shipping destination, and currency separately as defined in the [OpenAPI contract](../../contracts/public-api.yaml). For example, use `lang=en&market=DE&shipTo=FR&currency=EUR`. The API validates the format of country and currency codes. It returns an empty list when no offers match. Currency conversion is unavailable.
 
-- `GET /api/v1/products` ve `GET /api/v1/filters` aynı alandaki seçimleri birleştirir, farklı alanların kesişimini alır.
-- `GET /api/v1/search?q=HE1K+Stealth` model kısaltmasını çözer. Tam eşleşme bulunamazsa tek harf hatası denenir. Rakamlar düzeltilmez. Örnek kaynağın arama izni olmadığı için sonuçlarda fiyat gizlenir. Model adları sabit katalogdan gelir.
-- `GET /api/v1/products/{id}` varyantı verir. Alt yollar `offers`, `price-history` ve `measurements` şeklindedir. Ölçüm verisi henüz yoktur. Her teklif yerel, doğrulanmış ithalat veya diğer pazar sınıfını taşır.
-- `POST /api/v1/comparisons` sıralı iki ile beş farklı kimlik bekler. Örnek gövde `{"ids":["s12-pro","he1000se"]}`. Seçim saklanmaz.
+- `GET /api/v1/products` and `GET /api/v1/filters` combine choices within a field and intersect choices across fields.
+- `GET /api/v1/search?q=HE1K+Stealth&lang=en&market=DE&shipTo=FR&currency=EUR` resolves a model abbreviation. When a query of at least five characters has no exact match, the API tries a single-letter correction. Digits are preserved. Search results hide prices for sources that have no search permission. Model names come from the verified catalog.
+- `GET /api/v1/products/{id}` returns a variant. Its subpaths are `offers`, `price-history`, and `measurements`. The demo has no measurements. Each offer is classified as domestic, confirmed import, or another market.
+- `POST /api/v1/comparisons` accepts two to five distinct IDs in order, for example `{"ids":["s12-pro","he1000se"]}`. The API does not save the selection.
 
-Tüm yanıtlarda ortak önbellek kapalıdır. Geçmiş kaydı uyarı üretemez. [HTTP testleri](tests/ApiChecks.cs) gerçek sunucuyu geçici bir yerel portta başlatır. [Çalıştırma](../../README.md#katalog-denemesini-çalıştırma).
+Shared caching is disabled for all responses. Price history is not used to trigger alerts. The [HTTP checks](tests/ApiChecks.cs) start a real server on a temporary local port. See [Verification](../../README.md#verification).
 
-Liste, arama, detay ve kıyas kayıtlarında `photo` alanı bulunur. Değer varsa `photo.url` aynı sunucudaki özgün JPEG yoludur. [Fotoğraf lisansını](../ingestion/README.md#ürün-fotoğrafları) ve kaynağı görünür tutun. Adres doğrudan çağrıldığında da güncel izin, model ve dosya özeti kontrol edilir. Eksik veya geri çekilmiş içerik 404 döndürür. Katalog görünümü okunamazsa 503 döner.
+Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo. Direct photo requests still check the current grant, model, and file digest. Missing or withdrawn content returns 404. An unavailable catalog view returns 503.

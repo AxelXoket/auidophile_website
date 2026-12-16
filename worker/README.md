@@ -1,24 +1,24 @@
-# Otomatik katalog yenileme
+# Automatic Catalog Refresh
 
-Sistem, onaylanmış HTTPS ürün listelerinden yeni kulaklıkları bulur. Bir üretici ve bağımsız bir kaynak aynı ürünü doğruladığında katalog kaydı otomatik açılır. Toplayıcı genel web araması yapmaz. Bu sürüm herkese açık satıcı sayfalarını, HTML veya sayfalara bölünmüş sonuçları işlemez. Canlı kaynak tanımlı gelmez.
+The worker discovers headphones from approved HTTPS product lists. A manufacturer and independent source must corroborate the same product before it enters the catalog. This connector processes complete list documents. General web search, public retailer pages, HTML, and pagination are outside its scope. Live sources are unconfigured by default.
 
-## Yerel deneme
+## Local Verification
 
-[Kök test komutlarını](../README.md#katalog-denemesini-çalıştırma) kullanın. [Veri testleri](../tests/postgres/RefreshTests.cs) yerel yanıtlarla üretici ve mağazayı canlandırır. [Komut testi](../tests/postgres/WorkerTests.cs) geçici PostgreSQL üzerinde ayrı süreçleri çalıştırır. İlk toplam 515 EUR, ikincisi 505 EUR olmalıdır. Sunucu açık kalmaz.
+Run the [root verification commands](../README.md#verification). The [refresh tests](../tests/postgres/RefreshTests.cs) simulate a manufacturer and shop with local responses. The [worker command tests](../tests/postgres/WorkerTests.cs) run separate processes with temporary PostgreSQL. The expected totals are 515 EUR and 505 EUR, in that order. The server stops at the end of the test.
 
-## Süreçler
+## Processes
 
-Kalıcı test ortamında PostgreSQL 18.7 kullanın. Tek kümede [001](../database/001_catalog.sql), [002](../database/002_accounts.sql), [003](../database/003_refresh.sql) ve [004](../database/004_verified_catalog.sql) dosyalarını sırayla birer kez uygulayın. İlk iki geçiş uygulanmışsa 003 ile başlayın. Kurulum rolünün rol oluşturma yetkisi ve `catalog_migration` rolüne geçiş izni gerekir. 004 geçişi sırasında genel okuma görünümü aynı işlem içinde değiştirilir. Geçişler öncesi ayrı bir yedek alın.
+For a persistent test environment, use PostgreSQL 18.7. Apply [001](../database/001_catalog.sql), [002](../database/002_accounts.sql), [003](../database/003_refresh.sql), and [004](../database/004_verified_catalog.sql) once, in order, within one cluster. If the first two migrations are already present, start with 003. The setup role must be able to create roles and assume `catalog_migration`. Migration 004 replaces the public read view within one transaction. Take a separate backup before applying migrations.
 
-Her süreç kendi oturum açma rolünü ve kendi `CATALOG_DATABASE` ortam değişkenini kullanır. Gizli değerleri kaynak dosyalarına koymayın. Uzak bağlantıda `SSL Mode=VerifyFull` kullanın. Okuma, toplama ve yayın için ayrı hesaplar oluşturun. Servis hesaplarına yönetici, şema değiştirme veya kaynak izni verme yetkisi tanımayın.
+Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
-| Komut | Veritabanı rolü | İşlem |
-|---|---|---|
-| `collect` | `catalog_ingestion` | Sırası gelen kaynağı alır ve doğrulanmış biçimi kuyruğa yazar |
-| `publish` | `catalog_projection` | Kaynak sürümünü ve yetkileri tekrar kontrol eder, görünümü günceller |
-| `serve` | `catalog_reader` | Kataloğu yalnız yerel bağlantıda salt okunur sunar |
+| Command | Database role | Operation |
+| --- | --- | --- |
+| `collect` | `catalog_ingestion` | Fetch a due source and queue its validated contents |
+| `publish` | `catalog_projection` | Check the source version and rights again, then update the projection |
+| `serve` | `catalog_reader` | Serve the read-only catalog on loopback |
 
-Proje kökünde derleyin. Son üç komutu ayrı süreçlerde ve ilgili rolün bağlantısıyla açın.
+Build from the repository root. Run the last three commands in separate processes, each with its role's connection string.
 
 ```powershell
 dotnet restore worker/CatalogWorker.csproj --locked-mode
@@ -28,15 +28,15 @@ dotnet worker/bin/Debug/net10.0/CatalogWorker.dll publish
 dotnet worker/bin/Debug/net10.0/CatalogWorker.dll serve
 ```
 
-`collect --once` veya `publish --once` en fazla bir işi çalıştırır. Hiç iş yoksa `idle` döner. Sürekli çalışmada iş yokken bir saniye, veritabanı hatasında beş saniye beklenir. İşçileri Ctrl+C ile durdurabilirsiniz. Veritabanı kalıcıysa yeniden başlatma bekleyen işleri silmez.
+`collect --once` and `publish --once` process at most one job. They return `idle` if no job is available. The continuous worker waits one second when idle and five seconds after a database error. Stop a worker with Ctrl+C. Pending jobs survive a restart when the database persists.
 
-`serve` varsayılan olarak 127.0.0.1 üzerinde 5080 portunu dinler. `CATALOG_PORT=0` boş bir port seçer. İlk satırda dinleme adresi yazılır. `CATALOG_PHOTOS` yalnız [incelenmiş özgün fotoğrafların](../services/ingestion/README.md#ürün-fotoğrafları) klasörünü gösterir. Beslemenin görselleri otomatik onaylanmaz. Genel katalog API'si hesap oturumlarını işlemez.
+`serve` listens on `127.0.0.1:5080` by default. Set `CATALOG_PORT=0` to select a free port. The first output line gives the listening address. Point `CATALOG_PHOTOS` to the directory containing [reviewed originals](../services/ingestion/README.md#product-photos). Feed images require separate review. The public catalog API does not handle account sessions.
 
-## Kaynak onayı
+## Source Approval
 
-Erişim, saklama, kamuya gösterim, arama ve ticari kullanım iznini ayrı doğrulayın. Bunların tümü bu bağlayıcıda zorunludur. Fiyat geçmişi ve bildirim ayrıca izin gerektirir. Sözleşme kaydına, kaynak köküne ve teslimat koşullarına operatör karar verir. Aynı tedarikçinin kopyalarına aynı kök kimliğini atayın. Bir kaynağın akışı tek marka, pazar, teslimat ülkesi ve para birimi içindir. Ayrı pazarlar için ayrı uçlar ve izin kayıtları kullanın.
+Verify access, storage, public display, search, and commercial use permissions separately. This connector requires all five. Price history and alerts need additional permissions. Record the grant, source root, and shipping terms. Assign the same root ID to mirrors from the same supplier. Each feed covers one brand, market, delivery country, and currency. Use separate endpoints and grants for different markets.
 
-Aşağıdaki örnek yalnız deneme veritabanı içindir. `.example` adresi gerçek besleme sağlamaz. Kusursuz görünen bir ürün belgesi bile tek başına izin oluşturmaz. Yetkili geçiş oturumunda önce izin, sonra kaynak kaydı açılır.
+The following example is for a test database. The reserved `.example` address has no live feed. A valid document alone confers no rights. Register the grant before the source in an authorized migration session.
 
 ```sql
 BEGIN;
@@ -51,11 +51,11 @@ VALUES
 COMMIT;
 ```
 
-Bit değerleri [Usage](../contracts/Catalog.cs) ile tanımlıdır. Ticari kullanım izni gelire bağlı değildir. Geçmiş izni eklenirse ilgili kaynağın doğrulanmış fiyat örnekleri tutulur. Geçmiş izni yokken eski tekliflerin geri dönmesini önlemek için yalnız son fiyatın zamanı ve özeti sıralama amacıyla kalır. Kaynak kaydını yerinde farklı bir kurum veya amaç için değiştirmeyin. Eski izni iptal edip daha yüksek sürümle tekrar kaydedin.
+[Usage](../contracts/Catalog.cs) defines the flag values. The commercial-use permission applies regardless of revenue. With a history grant, verified price samples are retained for the source. Without a history grant, only the timestamp and digest of the latest price remain to prevent stale offers from returning. To reuse a source for a new organization or purpose, revoke the existing grant and register a higher version.
 
-## Desteklenen ürün listesi
+## Supported Product List
 
-Bu [ItemList](https://schema.org/ItemList) profili tek yanıtta tam liste bekler. [Product](https://schema.org/Product) alanları ve isteğe bağlı [Offer](https://schema.org/Offer) örneği aşağıdadır. `shipping`, `tax`, `deliveryConfirmed` ve UTC güncelleme zamanları bu bağlantının açık sözleşmesidir. Satıcı bunları desteklemiyorsa teslimat ve maliyet tahmin edilmez.
+This [ItemList](https://schema.org/ItemList) profile expects a complete list in one response. The example uses [Product](https://schema.org/Product) and its optional [Offer](https://schema.org/Offer). The feed contract includes `shipping`, `tax`, `deliveryConfirmed`, and UTC update timestamps. Delivery and costs stay unknown when the seller cannot supply the required information.
 
 ```json
 {
@@ -85,20 +85,20 @@ Bu [ItemList](https://schema.org/ItemList) profili tek yanıtta tam liste bekler
 }
 ```
 
-- Bu mağaza örneğidir. Üretici yalnız ürün doğruluyorsa `offers` alanını çıkarır. Ürün sayfasının alan adı ilgili kaynakla eşleşmelidir. Bağlayıcı ürün bağlantısına gitmez.
-- GTIN metindir. 8, 12, 13 veya 14 rakam ve doğru kontrol basamağı gerekir. Kısa yazımlar 14 haneye tamamlanır. Kontrol basamağı ürünün gerçekliğini ispatlamaz. Üretici ürün kodu, marka, model ve biçim de eşleşmelidir. `Over-Ear Headphones`, `In-Ear Headphones` ve `True Wireless Earbuds` desteklenir. Diğer kategoriler inceleme gerektirir.
-- 2 MiB veya 2000 ürün sınırını aşan, boş, kısmi, yinelenmiş veya hatalı bir belge önceki anlık görüntünün üzerine yazılmaz. Bir kaynağın belgesinden çıkardığı ürün o kaynağın güncel kanıtını kaybeder. Bu sebeple sayfalı, değişiklik listesi niteliğinde veya karışık kategorili bir akış kaydedilmemelidir.
-- Bir üreticiyle kök, alan adı ve normalleştirilmiş içerik özeti aynı anda farklı ikinci bir belge gerekir. Başlık veya sıralama değişikliği yeterli olmaz. İki bağımsız ancak aynı içerikteki liste de tek kanıt sayılır. Çelişki varsa ürün listelenmez. Kişisel katalog kaydı silinmez.
+- This example represents a shop. A manufacturer can omit `offers` when confirming the product only. The product URL domain must match the source domain. The connector does not open product URLs.
+- A GTIN is a string with 8, 12, 13, or 14 digits and a valid check digit. Short forms are padded to 14 digits. The check digit verifies the number format. Manufacturer code, brand, model, and form must also agree. Supported categories are `Over-Ear Headphones`, `In-Ear Headphones`, and `True Wireless Earbuds`. Other categories need review.
+- Empty, partial, duplicated, or invalid documents cannot replace the last snapshot. The same applies above 2 MiB or 2,000 products. A product omitted from a new list loses that source's current evidence. Register complete lists without mixed categories.
+- Corroboration requires a manufacturer and a second document with a different source root, domain, and normalized content digest. Changing titles or order is insufficient. Identical lists count as a single piece of evidence even if they come from independent sources. A conflict excludes the product from the public catalog. Personal collection records remain.
 
-## Yenileme ve kesinti
+## Refresh and Recovery
 
-Sunucu yalnız onaylı HTTPS adresine doğrudan erişir. Yönlendirme, çerez, vekil, özel ağ hedefleri ve sorgu parametreleri kabul edilmez. İlk sürüm genel IPv4 adresi gerektirir. Ürün zamanı kaynağın UTC gözlemidir. 304 aynı içeriği teyit eder, fiyat tarihini ilerletmez. 30 dakika yaşındaki teklifler güncel listeden çıkar. İki gün içinde doğrulanmayan kayıt kanıt olamaz.
+The collector connects directly to the approved HTTPS address. The connector disables cookies and proxies. It rejects redirects, private network destinations, and query parameters. This version requires a public IPv4 address. Product timestamps come from the source's UTC observation. A 304 confirms the same content and preserves the price timestamp. Offers leave current results after 30 minutes. Evidence expires after two days without confirmation.
 
-Kaynak başına aynı anda tek indirme yapılır. İndirme sınırı 15 saniye, iş hakkı 45 saniyedir. Bekleme süresi dolan iş alınabilir. Önceki işçinin sonucu reddedilir. 429 ve 503 yanıtlarında Retry-After, kaynak aralığı ve artan gecikme arasından en uzun süre uygulanır. Tek bir eksik sıra başka kaynakları durdurmaz. Katalog yayını, fiyat örnekleri ve işin kuyruktan alınması tek işlemdedir.
+The collector allows one download per source at a time. Downloads have a 15-second timeout and jobs have a 45-second lease. Another worker may take a job after the lease expires. The expired worker's result is rejected. For 429 and 503, the scheduler uses the longest delay from Retry-After, the source interval, and backoff. A gap in one source does not stall others. Publication, price samples, and queue acknowledgment use one transaction.
 
-Hak sürümü değiştiğinde ilgili kayıt, iddialar, bekleyen belge ve örnekler kaldırılır. Süresi dolan hak hemen görünümden düşer. Fiziksel temizliği toplayıcının sonraki turu yapar. Başarılı ürün yanıtında veya 304 üzerinde no-store alındığında kayıt kaldırılır. Eski kaynağın yeniden açılması ayrıca onay gerektirir.
+A grant version change removes the affected feed record, claims, queued document, and samples. Expired rights disappear immediately from reads. The next collection cycle performs physical cleanup. A 200 or 304 response with `Cache-Control: no-store` removes the feed record. Reactivation needs renewed approval.
 
-Yetkili inceleme oturumunda fiyatları ve kimlik bilgilerini dökmeden izleyin.
+Use an authorized session to monitor jobs without printing prices or credentials.
 
 ```sql
 SELECT source, status, failures, published, checked_at, next_at, lease_end
@@ -108,8 +108,8 @@ SELECT c.id, count(*) AS claims FROM projection.live_claim c
 WHERE NOT EXISTS (SELECT FROM projection.verified v WHERE v.id = c.id) GROUP BY c.id;
 ```
 
-`invalid` biçim ve kapsamı, `conflict` aynı zamanlı farklı belgeyi, `older` zaman gerilemesini, `rejected` yayın öncesi doğrulama hatasını gösterir. Hatalı içerik kaydedilmez. İşçi günlükleri belge gövdesi ve erişim bilgilerini içermez. Operatör hatayı düzelttikten sonra zamanlayıcı yeni belgeyi yeniden dener.
+`invalid` means a format or scope error. `conflict` means different content at the same timestamp. `older` means the document timestamp regressed. `rejected` means a validation failure before publication. The worker does not persist invalid content or log document bodies or credentials. The scheduler retries after the source issue is corrected.
 
-## Sınırlar
+## Limits
 
-Bu ilk bağlayıcı doğrulanmış kimlik ve fiyat toplar. Serbest metin, forum yorumları, ses karakteri, ölçümler ve görseller için ayrı kullanım ve doğrulama gerekir. Tüm katalog hâlâ her sorguda tek JSON görünümü olarak okunur. Büyük katalog, yüksek trafik ve kesintisiz üretim hedefleri ölçülmedi. Genel internete açmadan önce yük, geri yükleme ve dış ağ çıkış politikalarını ayrı sınayın.
+This connector gathers verified product identities and prices. Free text, forum comments, sound descriptions, measurements, and images require separate usage rights and verification. Each query currently reads the full catalog projection as one JSON document. Large catalogs, high traffic, and uninterrupted production operation have no measured target. Before public deployment, test load, restoration, and network egress controls separately.

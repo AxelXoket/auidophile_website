@@ -1,16 +1,16 @@
-# Örnek veri akışı
+# Sample Ingestion and Product Photos
 
-[SampleFeed.Read](SampleFeed.cs) verilen saatten geriye doğru gözlem zamanları üretir. Her okuma aynı sıradan başlar. Ağ veya dosya erişimi gerekmez.
+[SampleFeed.Read](SampleFeed.cs) generates observation times relative to the supplied clock. Each read starts from the same sequence and requires no network or file access.
 
-Kaynak model kodu, ilan türü ve varyant kimliği ayrı taşınır. Akış hata örneklerini de içerir. Kabul kararı yayın katmanına aittir.
+The source model code, listing type, and variant ID remain separate. The feed includes invalid examples so the publication layer can decide which observations to accept.
 
-[Akış testi](tests/FeedChecks.cs) sıra, zaman ve tekrar üretilebilirliği denetler. [Çalıştırma](../../README.md#katalog-denemesini-çalıştırma).
+The [feed checks](tests/FeedChecks.cs) cover sequence, timestamps, and repeatability. See [Verification](../../README.md#verification).
 
-## Ürün fotoğrafları
+## Product Photos
 
-[Onay kaydı](approved-photos.json) ürünün tam sürümünü, dosya özetini, gerçek piksel boyutlarını, lisansı ve kaynak bağlantılarını birlikte tutar. Bir fotoğrafı eklemeden önce ürünün kendisini, çekimin özgünlüğünü, kişisel bilgileri ve ticari kullanım koşullarını inceleyin. Aksesuar, yakın model, çizim ve sonradan büyütülmüş görsel kabul edilmez. Uzun kenar en az 1920, kısa kenar en az 1080 pikseldir. Portre ve kare çekimler bu iki koşulu da sağlamalıdır.
+The [approval record](approved-photos.json) ties the exact product variant to the file digest, pixel dimensions, license, and source URLs. Before adding a photo, verify the product, the original capture, any personal information in the image, and the terms for commercial use. Reject accessories, nearby models, illustrations, and upscaled images. The long edge must be at least 1920 pixels and the short edge at least 1080 pixels. Portrait and square images must meet both limits.
 
-İlk kurulumda aşağıdaki PowerShell komutlarını proje kökünde çalıştırın. JPEG dosyaları yereldir ve Git kapsamı dışındadır. Mevcut dosyanın üzerine yazılmaz.
+Run these PowerShell commands from the repository root on first setup. Original JPEG files stay local and outside Git. Existing files are verified without overwriting them.
 
 ```powershell
 $folder = New-Item -ItemType Directory -Force -Path demo/originals
@@ -24,6 +24,6 @@ foreach ($entry in (Get-Content services/ingestion/approved-photos.json -Raw -En
 }
 ```
 
-Yeni fotoğrafları onaylarken [dosya denetimini](verify_photos.py) Python ve Pillow ile çalıştırın. JPEG tümüyle çözülür. Boyut, GPS alanı ve dosya özeti denetlenir. API başlangıcında aynı SHA-256 ile eşleşmeyen dosyalar kullanıma açılmaz. Eksik görsel için API `photo: null` döndürür. Başka modelin görseli kullanılmaz.
+Use the [photo checker](verify_photos.py) with Python and Pillow before approving a new photo. It decodes the full JPEG and checks dimensions, GPS metadata, and the SHA-256 digest. The API only serves files whose digest matches the approval record at startup. It returns `photo: null` when a photo is missing. It never substitutes another model's photo.
 
-AirPods Pro 3 fotoğrafı [Airpods Modell Pro 3](https://commons.wikimedia.org/wiki/File:Airpods_Modell_Pro_3.jpg), Burkhard Mücke, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Özgün JPEG değiştirilmeden sunulur. Görseli kullanan istemci fotoğrafçının adını, kaynak bağlantısını ve lisansı fotoğrafla birlikte göstermelidir.
+The AirPods Pro 3 photo is [Airpods Modell Pro 3](https://commons.wikimedia.org/wiki/File:Airpods_Modell_Pro_3.jpg) by Burkhard Mücke, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The API serves the original JPEG without modification. Clients that use the photo must show the photographer's name, source link, and license with the image.

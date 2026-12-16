@@ -1,26 +1,26 @@
-# Hesaplar ve kişisel katalog
+# Accounts and Personal Collections
 
-[API sözleşmesi](../../contracts/accounts-api.yaml) hesap işlemlerini tanımlar. Her hesap için bir özel katalog tutulur. Misafirler genel kataloğu kullanır. Google ile ilk giriş ücretsiz hesap açar. Aynı Google kimliği sonraki girişlerde aynı kataloğa döner. E-posta, profil fotoğrafı ve Google erişim belirteci saklanmaz. Doğrulanmış sağlayıcı ve konu kimliğinin özeti kişisel veridir.
+The [account API contract](../../contracts/accounts-api.yaml) defines account operations. Guests can use the public catalog. A first Google sign-in creates a free account. Signing in again with the same Google identity restores the same private collection. The service does not store the Google email address, profile photo, or access token. The validated provider and subject hash count as personal data.
 
-| İşlem | Misafir | Ücretsiz | Premium |
-|---|---|---|---|
-| Genel katalog ve geçici kıyas | Açık | Açık | Açık |
-| Kişisel kataloğa ekleme, listeleme ve çıkarma | 401 | Açık | Açık |
-| Sohbet, araştırma, araştırma akışı ve fiyat takibi | 401 | 403 | 503 |
+| Operation | Guest | Free | Premium |
+| --- | --- | --- | --- |
+| Public catalog and temporary comparisons | Available | Available | Available |
+| Add, list, and remove items in a personal collection | 401 | Available | Available |
+| Chat, research, research stream, and price tracking | 401 | 403 | 503 |
 
-503 bu işlemlerin henüz bağlı olmadığını gösterir. Ödeme, araştırma ve bildirim başlatılmaz. Premium hakkı her işlemde veritabanından okunur. Süre dolunca kayıtlı kulaklıklar korunur.
+A 503 response means processing is unavailable. The service starts no payment, research job, or notification. It checks Premium access against the database on every operation. Saved headphones remain in the collection when membership expires.
 
-## Yerel doğrulama
+## Local Verification
 
-[Kök dizindeki test komutları](../../README.md#katalog-denemesini-çalıştırma) gerçek HTTPS ve geçici PostgreSQL üzerinde [hesap testlerini](../../tests/postgres/AccountTests.cs) çalıştırır. [Yerel sağlayıcı](../../tests/postgres/AccountHost.cs) tek kullanımlık kod ve imzalı yanıt üretir. Google bağlantısı ve erişim bilgileri gerekmez.
+The [root verification commands](../../README.md#verification) run the [account tests](../../tests/postgres/AccountTests.cs) over real HTTPS with a temporary PostgreSQL database. The [local identity fixture](../../tests/postgres/AccountHost.cs) issues one-time codes and signed responses. A Google connection and credentials are unnecessary for these tests.
 
-## Ayrı servis
+## Standalone Service
 
-Katalog denemesinin geçici konteynerini kullanmayın. Kalıcı, ayrı bir PostgreSQL 18.7 ortamında [ilk şemayı](../../database/001_catalog.sql) bir kez, ardından [hesap şemasını](../../database/002_accounts.sql) uygulayın. İlk şema küme düzeyinde roller oluşturur. İkinci geçiş, doğrulanmış hesabı bulunmayan eski test kayıtları varsa veriyi silmeden durur. Uygulama rolü yalnız `catalog_account` üyesi olmalı. Yönetici yetkisi, BYPASSRLS ve şema değiştirme yetkisi vermeyin. Yayın süreci aynı veritabanındaki ürünleri besler. Hesap servisi yalnız yayımlanmış varyant kimliklerini görür.
+Use a separate, persistent PostgreSQL 18.7 environment. Apply [001](../../database/001_catalog.sql) once, then apply [002](../../database/002_accounts.sql). The first migration creates cluster-level roles. The second stops without deleting data if old test records lack a verified account. The application role should only belong to `catalog_account`. Do not grant admin, BYPASSRLS, or schema modification privileges. The publication process populates products in the same database. The account service only sees published variant IDs.
 
-1. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) için web istemcisi oluşturun. Geri dönüş adresi, HTTPS kök adresinin sonuna `/auth/google/callback` eklenerek oluşturulur. Kök adreste yol veya sorgu bulunamaz.
-2. Çalışma ortamında `ACCOUNT_ORIGIN`, `ACCOUNT_DATABASE`, `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` değerlerini tanımlayın. Bağlantı metni ve istemci sırrını gizli değer deposundan verin. Uzak PostgreSQL için `SSL Mode=VerifyFull` gerekir. Kestrel HTTPS sertifikasını çalışma ortamında tanımlayın.
-3. Kök dizinde aşağıdaki komutları çalıştırın. Katalog isteklerini ayrı genel servise yönlendirin. Hesap servisine gelen isteklerde dış HTTPS adresi ve Host korunmalıdır. Kimlik dönüşü sorgularını, çerezleri ve istek doğrulama belirteçlerini kaydetmeyin.
+1. Create a web client for [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect). Register the bare HTTPS origin plus `/auth/google/callback` as its redirect URI. The origin must contain no path or query.
+2. Set `ACCOUNT_ORIGIN`, `ACCOUNT_DATABASE`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`. Use a secret store for the database connection string and client secret. Remote PostgreSQL requires `SSL Mode=VerifyFull`. Configure the Kestrel HTTPS certificate in the runtime environment.
+3. Run the commands below from the repository root. Route catalog requests to the public service. Preserve the external HTTPS origin and Host on account requests. Keep callback queries, cookies, and request verification tokens out of logs.
 
 ```powershell
 dotnet restore services/accounts/Accounts.csproj --locked-mode
@@ -28,13 +28,13 @@ dotnet build services/accounts/Accounts.csproj --no-restore
 dotnet services/accounts/bin/Debug/net10.0/Accounts.dll
 ```
 
-## İstek akışı
+## Request Flow
 
-- `GET /auth/google` giriş sürecini başlatır. Başarılı dönüş `GET /api/v1/me` adresine gider. Yanıt üyelik türünü ve istek doğrulama belirtecini içerir.
-- Yazma isteklerinde aynı oturumun çerezleri ve `X-CSRF-Token` başlığı gerekir. Katalog kimliği ve üyelik türü istemciden alınmaz.
-- `PUT /api/v1/collection/{id}` yayımlanmış bir varyantı ekler. Aynı ürün ikinci kez kaydedilmez. `GET /api/v1/collection` kişisel listeyi döndürür. Yayından kalkan bir kulaklık için `available` yanlış olur. `DELETE /api/v1/collection/{id}` bu kaydı da kaldırabilir.
-- `POST /api/v1/logout` ilgili oturumu kapatır. `DELETE /api/v1/me` hesabı, tüm oturumları ve kişisel kataloğu kalıcı olarak siler.
+- `GET /auth/google` starts sign-in. A successful callback redirects to `GET /api/v1/me`. The response includes the membership and the request verification token.
+- Writes require the same session's cookies and the `X-CSRF-Token` header. The service resolves account identity and membership itself.
+- `PUT /api/v1/collection/{id}` saves a published variant once. `GET /api/v1/collection` lists the saved variants. A delisted variant returns `available: false` and can still be removed with `DELETE /api/v1/collection/{id}`.
+- `POST /api/v1/logout` ends the current session. `DELETE /api/v1/me` permanently deletes the account, all sessions, and the personal collection.
 
-## Dağıtım sınırı
+## Deployment Limits
 
-Tek süreçte oturum çerezi en çok sekiz saat geçerlidir. Anahtarlar bellektedir. Süreç yeniden başladığında tekrar giriş gerekir. Koleksiyon PostgreSQL'de kalır. Hesap erişimi yalnız güvenilen veritabanı rolüne verilir. Oturum bağlamını bu servis kurar. Üretim açılışından önce gerçek Google dönüşü, çoklu süreç anahtar yönetimi, oturum temizliği, hız sınırları ve yedekten geri yükleme ayrıca doğrulanmalıdır.
+The session cookie lasts at most eight hours for the single-process setup. Its keys are kept in memory. Users sign in again after a restart. The collection stays in PostgreSQL. Give account access only to the trusted database role. This service sets the session context. Before a production launch, verify the live Google callback, shared key management for multiple processes, session cleanup, rate limits, and database restoration.
