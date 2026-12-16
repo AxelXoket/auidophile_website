@@ -12,10 +12,11 @@ if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
     return result.Status == "received" ? 0 : 1;
 }
 
-if (args is not (["collect" or "publish" or "serve" or "discover"] or ["collect" or "publish" or "discover", "--once"]) ||
+if (args is not (["collect" or "publish" or "serve" or "discover" or "expire"] or
+    ["collect" or "publish" or "discover" or "expire", "--once"]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire or serve.");
     return 2;
 }
 var settings = new NpgsqlConnectionStringBuilder(connection);
@@ -60,6 +61,7 @@ var directories = new DiscoverySources(transport);
 Task<string> Next(CancellationToken cancel) => args[0] switch
 {
     "collect" => queue.CollectNext(client, cancel),
+    "expire" => PostgresPublisher.ExpireFieldsAsync(data, cancel),
     "discover" => directories.Refresh(data, cancel),
     _ => PostgresPublisher.ApplyNextAsync(data, cancel)
 };
@@ -68,12 +70,12 @@ if (args.Length == 2)
 {
     var status = await Next(CancellationToken.None);
     Console.WriteLine(status);
-    return status is "idle" or "queued" or "published" or "unchanged" or "imported" ? 0 : 1;
+    return status is "idle" or "queued" or "published" or "unchanged" or "imported" or "expired" ? 0 : 1;
 }
 
 var builder = Host.CreateApplicationBuilder();
 builder.Logging.ClearProviders();
-builder.Services.AddHostedService(_ => new RefreshLoop(Next, args[0] == "discover" ? 60 : 1));
+builder.Services.AddHostedService(_ => new RefreshLoop(Next, args[0] is "discover" or "expire" ? 60 : 1));
 using var host = builder.Build();
 await host.RunAsync();
 return 0;

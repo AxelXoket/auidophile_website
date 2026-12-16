@@ -13,4 +13,6 @@ Product lists, searches, details, and comparisons include a `photo` field. When 
 
 ## Database Reads
 
+[read_model.detail](../../database/010_evidence.sql) adds approved fields to the same snapshot for detail, measurements and comparisons. Each field includes the hardware revision, units, sources, license versions and dates. A curve preserves zero values. Missing evidence yields an empty array. Only overlay curves of the same kind when neither lists the other variant in `incompatibleWith`. Check [measurement limits](tests/EvidenceChecks.cs) before rendering a comparison.
+
 The HTTP service calls [read_model.slice](../../database/008_catalog_reads.sql) with the requested variant IDs and offer destination. A single statement reads the publication version, active grants, and matching data. Only the price history endpoint requests historical samples. Detail and comparison requests limit the variant IDs. List, filter, and search still load the eligible variants before filtering in the service. They have no server-side pagination. The full catalog view remains available for snapshot checks.

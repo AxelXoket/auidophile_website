@@ -2,6 +2,10 @@
 
 The worker discovers candidates in two public directories and separately processes approved HTTPS product lists. A manufacturer and independent source must corroborate the same product before it enters the catalog. The product connector expects complete documents. General web search, retailer HTML, and pagination are outside its scope. Automatic downloads require explicit source grants.
 
+## Field Retention
+
+Use the publication connection with `catalog_projection` membership and migration [010](../database/010_evidence.sql). Run `dotnet run --project worker --no-restore -- expire` to remove expired observations in batches of at most 256. Add `--once` for a single pass. Output is `expired` or `idle`. Reads enforce expiry even when the process is offline. The database handles grant revisions synchronously.
+
 ## Local Verification
 
 Run the [root verification commands](../README.md#verification). The [refresh tests](../tests/postgres/RefreshTests.cs) simulate a manufacturer and shop with local responses. The [worker command tests](../tests/postgres/WorkerTests.cs) run separate processes with temporary PostgreSQL. The expected totals are 515 EUR and 505 EUR, in that order. The server stops at the end of the test.
@@ -19,6 +23,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [007](../database/007_directories.sql) | Directory grants, leases, and private review records |
 | [008](../database/008_catalog_reads.sql) | Indexes and [targeted reads](../services/public-api/README.md#database-reads) |
 | [009](../database/009_research.sql) | [Premium jobs](../services/intelligence/README.md), event history, and cost reservations |
+| [010](../database/010_evidence.sql) | [Field evidence](../services/publication/README.md#evidence-and-revisions), review decisions and current hardware revisions |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 

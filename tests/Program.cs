@@ -5,6 +5,7 @@ await FeedChecks.Run();
 await DiscoveryChecks.Run();
 await PublicationChecks.Run();
 await ApiChecks.Run();
+await EvidenceChecks.Run();
 await PhotoChecks.Run(args.Contains("--photos"));
 Console.WriteLine($"failures={Check.Failed} elapsed={elapsed.ElapsedMilliseconds}ms");
 return Check.Failed == 0 ? 0 : 1;

@@ -59,7 +59,8 @@ public static class CatalogEndpoints
             var query = new CatalogRead(selection,
                 route is "filters" or "products/{id}/measurements" ? null :
                     new Destination(context.Market, context.ShipTo, context.Currency),
-                route == "products/{id}/price-history");
+                route == "products/{id}/price-history",
+                route is "products/{id}" or "products/{id}/measurements" or "comparisons");
             var snapshot = await read(query, request.HttpContext.RequestAborted);
             var now = clock.GetUtcNow();
             var view = new CatalogView(snapshot, context, now, route == "search", photos);
@@ -85,8 +86,11 @@ public static class CatalogEndpoints
 
             var variants = snapshot.Variants.ToDictionary(v => v.Id);
             if (ids is not null)
-                return ids.All(variants.ContainsKey) ? Ok(ids.Select(id => view.Product(variants[id])))
-                    : Results.Problem(statusCode: 404);
+            {
+                if (!ids.All(variants.ContainsKey)) return Results.Problem(statusCode: 404);
+                var selected = ids.Select(id => variants[id]).ToArray();
+                return Ok(selected.Select(v => view.Product(v, selected)));
+            }
 
             var id = (string)request.RouteValues["id"]!;
             if (!variants.TryGetValue(id, out var variant))
@@ -95,7 +99,7 @@ public static class CatalogEndpoints
             {
                 "products/{id}/offers" => Ok(view.Offers(id)),
                 "products/{id}/price-history" => Ok(view.Offers(id, history: true).OrderBy(o => o.Quote.ObservedAt)),
-                "products/{id}/measurements" => Ok(Array.Empty<object>()),
+                "products/{id}/measurements" => Ok(view.Fields(variant).Where(f => f.Value.Curve != null)),
                 _ => Ok(view.Product(variant))
             };
         }

@@ -37,7 +37,29 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
         }
     }
 
-    public Product Product(Variant variant)
+    public PublishedField[] Fields(Variant variant, Variant[]? comparison = null)
+    {
+        var selected = snapshot.Fields.Where(f => f.Value.Valid() && f.Proofs is { Length: > 0 } &&
+            f.Proofs.All(proof => proof.ObservedAt <= now && now < proof.ExpiresAt)).ToLookup(f => f.Variant);
+        ComparisonLimit[] Limits(FieldValue value)
+        {
+            if (comparison == null || value.Curve == null) return [];
+            var result = new List<ComparisonLimit>();
+            foreach (var other in comparison.Where(v => v != variant))
+            {
+                var differences = selected[other].Where(f => f.Value.Kind == value.Kind)
+                    .Select(f => value.Curve.Difference(f.Value.Curve!)).ToArray();
+                var reason = differences.Length == 0 ? "missing" : differences.Contains(null) ? null : differences[0];
+                if (reason != null) result.Add(new(other.Id, reason));
+            }
+            return result.ToArray();
+        }
+        return selected[variant].Select(f => new PublishedField(f.Value, f.Proofs, Limits(f.Value))).ToArray();
+    }
+
+    public Product Product(Variant variant) => Product(variant, []);
+
+    public Product Product(Variant variant, Variant[] comparison)
     {
         var type = (context.Lang, variant.Form) switch
         {
@@ -49,8 +71,9 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
         var total = Offers(variant.Id).Where(o => o.Quote.Stock > 0).Min(o => o.Total);
         var photo = photos?.GetValueOrDefault(variant.Id);
         return new(variant, type, total,
-            photo?.Visible(snapshot, variant, now, search) == true ? photo.Info : null);
+            photo?.Visible(snapshot, variant, now, search) == true ? photo.Info : null,
+            snapshot.Fields.IsDefaultOrEmpty ? [] : Fields(variant, comparison));
     }
 }
 
-public sealed record Product(Variant Variant, string FormLabel, decimal? LowestTotal, PhotoInfo? Photo);
+public sealed record Product(Variant Variant, string FormLabel, decimal? LowestTotal, PhotoInfo? Photo, PublishedField[] Fields);

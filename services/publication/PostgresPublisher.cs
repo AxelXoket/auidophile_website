@@ -7,6 +7,21 @@ namespace Catalog.Publication;
 
 public static class PostgresPublisher
 {
+    public static async Task<string> ExpireFieldsAsync(NpgsqlDataSource data, CancellationToken cancel)
+    {
+        await using var command = data.CreateCommand("SELECT projection.expire_fields()");
+        return (long)(await command.ExecuteScalarAsync(cancel))! == 0 ? "idle" : "expired";
+    }
+
+    public static async Task<string> RecordFieldAsync(NpgsqlConnection connection, FieldEvent entry,
+        CancellationToken cancel)
+    {
+        if (!entry.Value.Valid()) return "invalid";
+        await using var command = new NpgsqlCommand("SELECT projection.record_field($1)", connection);
+        command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(entry));
+        return (string)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
     public static async Task<string> ApplyNextAsync(NpgsqlDataSource data, CancellationToken cancel)
     {
         await using var command = data.CreateCommand("SELECT projection.apply_next()");

@@ -16,7 +16,8 @@ public sealed record Observation(long Sequence, string Source, long GrantVersion
 public enum Usage
 {
     None = 0, Display = 1, History = 2, Search = 4, Notify = 8,
-    Media = 16, Commercial = 32, Store = 64, Read = 128
+    Media = 16, Commercial = 32, Store = 64, Read = 128,
+    Summarize = 256, Embed = 512, Transfer = 1024
 }
 
 public sealed record Grant(long Version, Usage Allowed, DateTimeOffset ExpiresAt)
@@ -28,4 +29,7 @@ public sealed record Grant(long Version, Usage Allowed, DateTimeOffset ExpiresAt
 public sealed record Listing(string Source, long GrantVersion, Quote Quote);
 public sealed record Snapshot(long PublicationVersion, long RightsVersion,
     ImmutableArray<Variant> Variants, ImmutableDictionary<string, Grant> Grants,
-    ImmutableArray<Listing> Listings, ImmutableArray<Listing> History);
+    ImmutableArray<Listing> Listings, ImmutableArray<Listing> History)
+{
+    public ImmutableArray<VerifiedField> Fields { get; init; } = [];
+}

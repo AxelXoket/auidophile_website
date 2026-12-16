@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Headphone catalog
-  version: 1.1.0
+  version: 1.2.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -287,6 +287,9 @@ components:
             model: { type: string }
             form: { type: string }
         formLabel: { type: string }
+        fields:
+          type: array
+          items: { $ref: '#/components/schemas/PublishedField' }
         lowestTotal: { $ref: '#/components/schemas/Amount' }
         photo:
           description: Unmodified approved photograph. Show the credit, source and license with the photo.
@@ -304,8 +307,73 @@ components:
             - properties: { height: { minimum: 1920 } }
     Measurements:
       type: array
-      description: No verified measurements in this demo.
-      maxItems: 0
+      description: Reviewed series for this variant. An empty array means no eligible evidence.
+      items:
+        allOf:
+          - { $ref: '#/components/schemas/PublishedField' }
+          - properties:
+              value:
+                properties:
+                  curve: { type: object }
+    PublishedField:
+      type: object
+      required: [value, proofs, incompatibleWith]
+      properties:
+        value:
+          type: object
+          required: [revision, kind, unit, number, label, curve]
+          properties:
+            revision: { type: string, minLength: 1 }
+            kind: { enum: [weight, impedance, sensitivity, driver, enclosure, frequency-response, isolation, distortion] }
+            unit: { enum: [g, ohm, dB/V, dB/mW, category, dB, '%'] }
+            number: { type: [number, 'null'], exclusiveMinimum: 0 }
+            label: { type: [string, 'null'] }
+            curve:
+              type: [object, 'null']
+              required: [method, methodVersion, rig, calibration, software, fit, channel, baseline, uncertainty, points]
+              properties:
+                method: { type: string }
+                methodVersion: { type: string }
+                rig: { type: string }
+                calibration: { type: string }
+                software: { type: string }
+                fit: { type: string }
+                channel: { enum: [left, right, mean] }
+                baseline: { type: string }
+                uncertainty: { type: [number, 'null'], minimum: 0 }
+                points:
+                  type: array
+                  minItems: 2
+                  maxItems: 4096
+                  items:
+                    type: object
+                    required: [hz, value]
+                    properties:
+                      hz: { type: number, exclusiveMinimum: 0, maximum: 200000 }
+                      value: { type: number, minimum: -300, maximum: 300 }
+        proofs:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [source, url, sourceVersion, fieldVersion, license, digest, observedAt, expiresAt]
+            properties:
+              source: { type: string }
+              url: { type: string, format: uri }
+              sourceVersion: { type: integer, minimum: 1 }
+              fieldVersion: { type: integer, minimum: 1 }
+              license: { type: string }
+              digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+              observedAt: { type: string, format: date-time }
+              expiresAt: { type: string, format: date-time }
+        incompatibleWith:
+          type: array
+          items:
+            type: object
+            required: [variantId, reason]
+            properties:
+              variantId: { type: string }
+              reason: { enum: [method, rig, calibration, software, fit, channel, baseline, missing] }
     Filters:
       type: object
       required: [brands, forms]
