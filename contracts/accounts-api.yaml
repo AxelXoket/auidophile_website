@@ -1,0 +1,183 @@
+openapi: 3.1.0
+info:
+  title: Accounts and private collections
+  version: 1.0.0
+  description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
+servers:
+  - url: /
+security:
+  - session: []
+paths:
+  /auth/google:
+    get:
+      operationId: signInWithGoogle
+      security: []
+      responses:
+        '302': { description: Continue with Google using the authorization code flow with PKCE. }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/google/callback:
+    get:
+      operationId: completeGoogleSignIn
+      security: []
+      parameters:
+        - { in: query, name: state, required: true, schema: { type: string } }
+        - { in: query, name: code, schema: { type: string } }
+        - { in: query, name: error, schema: { type: string } }
+      responses:
+        '302': { description: Set the session cookie and return to /api/v1/me. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/me:
+    get:
+      operationId: readMembership
+      responses:
+        '200':
+          description: Private account data.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Membership' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      operationId: eraseAccount
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Operation completed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/logout:
+    post:
+      operationId: signOut
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Operation completed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/collection:
+    get:
+      operationId: getCollection
+      responses:
+        '200':
+          description: Private account data.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Items' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/collection/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    put:
+      operationId: saveVariant
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Operation completed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unpublished or unknown variant. }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      operationId: removeVariant
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Operation completed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/assistant/messages:
+    post:
+      operationId: sendMessage
+      description: Premium only. Processing is not connected. No work or charges are created.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/research:
+    post:
+      operationId: startResearch
+      description: Premium only. Processing is not connected. No work or charges are created.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/research/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      operationId: readResearch
+      description: Premium only. Processing is not connected. No work or charges are created.
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      operationId: cancelResearch
+      description: Premium only. Processing is not connected. No work or charges are created.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/research/{id}/events:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      operationId: researchEvents
+      description: Premium only. Processing is not connected. No work or charges are created.
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/watchlist:
+    post:
+      operationId: addPriceAlert
+      description: Premium only. Processing is not connected. No work or charges are created.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: __Host-session }
+  parameters:
+    Csrf:
+      in: header
+      name: X-CSRF-Token
+      description: Send the token from GET /api/v1/me with the corresponding anti-forgery cookie.
+      required: true
+      schema: { type: string, minLength: 1 }
+  responses:
+    Unauthenticated: { description: Sign in again. }
+    Forbidden: { description: Missing Premium access or invalid anti-forgery token. }
+    Unavailable: { description: Operation unavailable. }
+  schemas:
+    Membership:
+      type: object
+      additionalProperties: false
+      required: [plan, csrfToken]
+      properties:
+        plan: { type: string, enum: [free, premium] }
+        csrfToken: { type: string, minLength: 1 }
+    Items:
+      type: array
+      uniqueItems: true
+      items:
+        type: object
+        additionalProperties: false
+        required: [variantId, available]
+        properties:
+          variantId: { type: string }
+          available: { type: boolean }

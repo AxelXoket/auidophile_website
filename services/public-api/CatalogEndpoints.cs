@@ -1,0 +1,125 @@
+using System.Text.Json;
+using Catalog.Contracts;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace Catalog.PublicApi;
+
+public static class CatalogEndpoints
+{
+    public static void MapCatalog(this WebApplication app,
+        Func<CancellationToken, Task<Snapshot>> read, TimeProvider clock,
+        IReadOnlyDictionary<string, ProductPhoto>? photos = null, bool synthetic = true)
+    {
+        app.Use(async (http, next) =>
+        {
+            http.Response.Headers.CacheControl = "private, no-store";
+            try { await next(); }
+            catch (BadHttpRequestException error) when (!http.Response.HasStarted)
+            {
+                await Results.Problem(statusCode: error.StatusCode).ExecuteAsync(http);
+            }
+            catch (Exception error) when (!http.Response.HasStarted &&
+                error is Npgsql.NpgsqlException or CatalogUnavailableException or TimeoutException)
+            {
+                await Results.Problem(statusCode: 503).ExecuteAsync(http);
+            }
+        });
+        app.UseStatusCodePages(async status =>
+        {
+            var http = status.HttpContext;
+            await Results.Problem(statusCode: http.Response.StatusCode).ExecuteAsync(http);
+        });
+
+        app.MapGet("/media/products/{id}/{hash}.jpg", async Task<IResult> (string id, string hash, HttpContext http) =>
+        {
+            var photo = photos?.GetValueOrDefault(id);
+            if (photo is null || photo.Sha256 != hash) return Results.NotFound();
+            var snapshot = await read(http.RequestAborted);
+            if (!snapshot.Variants.Contains(photo.Variant) ||
+                !photo.Visible(snapshot, photo.Variant, clock.GetUtcNow(), search: false))
+                return Results.NotFound();
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            http.Response.Headers.Link = $"<{photo.Info.License}>; rel=\"license\", <{photo.Info.Source}>; rel=\"describedby\"";
+            return Results.Bytes(photo.Jpeg, "image/jpeg");
+        });
+
+        var api = app.MapGroup("/api/v1");
+        foreach (string route in new[] { "products", "search", "filters", "products/{id}",
+            "products/{id}/offers", "products/{id}/price-history", "products/{id}/measurements" })
+            api.MapGet("/" + route, (HttpRequest request) => Handle(request, route));
+        api.MapPost("/comparisons", (HttpRequest request) => Handle(request, "comparisons"));
+
+        async Task<IResult> Handle(HttpRequest request, string route)
+        {
+            bool browse = route is "products" or "search" or "filters";
+            var context = CatalogQuery.Parse(request.Query, browse, route == "search");
+            string[]? ids = route == "comparisons" ? await ReadIds(request) : null;
+            var snapshot = await read(request.HttpContext.RequestAborted);
+            var now = clock.GetUtcNow();
+            var view = new CatalogView(snapshot, context, now, route == "search", photos);
+            IResult Ok(object data) => Results.Ok(new
+            {
+                synthetic, context, snapshot.PublicationVersion, snapshot.RightsVersion, asOf = now, data
+            });
+
+            if (browse)
+            {
+                var matches = CatalogQuery.Select(snapshot.Variants, request.Query);
+                if (route == "filters")
+                    return Ok(new
+                    {
+                        brands = matches.Select(v => v.Brand).Distinct().Order(StringComparer.Ordinal),
+                        forms = matches.Select(v => v.Form).Distinct().Order(StringComparer.Ordinal)
+                    });
+                var products = matches.Select(view.Product);
+                return Ok(products.OrderBy(p => request.Query["sort"] == "price-asc"
+                        ? p.LowestTotal ?? decimal.MaxValue : 0)
+                    .ThenBy(p => p.Variant.Model, StringComparer.Ordinal).ThenBy(p => p.Variant.Id, StringComparer.Ordinal));
+            }
+
+            var variants = snapshot.Variants.ToDictionary(v => v.Id);
+            if (ids is not null)
+                return ids.All(variants.ContainsKey) ? Ok(ids.Select(id => view.Product(variants[id])))
+                    : Results.Problem(statusCode: 404);
+
+            var id = (string)request.RouteValues["id"]!;
+            if (!variants.TryGetValue(id, out var variant))
+                return Results.Problem(statusCode: 404);
+            return route switch
+            {
+                "products/{id}/offers" => Ok(view.Offers(id)),
+                "products/{id}/price-history" => Ok(view.Offers(id, history: true).OrderBy(o => o.Quote.ObservedAt)),
+                "products/{id}/measurements" => Ok(Array.Empty<object>()),
+                _ => Ok(view.Product(variant))
+            };
+        }
+    }
+
+    private static async Task<string[]> ReadIds(HttpRequest request)
+    {
+        if (!request.HasJsonContentType())
+            throw new BadHttpRequestException("JSON required.", 415);
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(request.Body,
+                new() { AllowDuplicateProperties = false, MaxDepth = 3 }, request.HttpContext.RequestAborted);
+            var root = body.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 1 &&
+                root.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array &&
+                ids.GetArrayLength() is >= 2 and <= 5 &&
+                ids.EnumerateArray().All(v => v.ValueKind == JsonValueKind.String &&
+                    v.GetString() is { Length: > 0 and <= 80 }))
+            {
+                var values = ids.EnumerateArray().Select(v => v.GetString()!).ToArray();
+                if (values.Distinct().Count() == values.Length)
+                    return values;
+            }
+            throw new BadHttpRequestException("Invalid selection.", 422);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            throw new BadHttpRequestException("Malformed JSON.");
+        }
+    }
+}

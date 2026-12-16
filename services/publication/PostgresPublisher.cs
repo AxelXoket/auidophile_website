@@ -1,0 +1,41 @@
+using System.Text.Json;
+using Catalog.Contracts;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Catalog.Publication;
+
+public static class PostgresPublisher
+{
+    public static async Task<string> ApplyNextAsync(NpgsqlDataSource data, CancellationToken cancel)
+    {
+        await using var command = data.CreateCommand("SELECT projection.apply_next()");
+        return (string)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
+    public static async Task<bool> PublishAsync(NpgsqlConnection connection, Snapshot snapshot,
+        CancellationToken cancel = default)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT projection.publish($1)";
+        var payload = new
+        {
+            snapshot.PublicationVersion, snapshot.RightsVersion, snapshot.Variants,
+            snapshot.Listings, snapshot.History
+        };
+        command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload));
+        return (bool)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
+    public static async Task<long> ChangeGrantAsync(NpgsqlConnection connection, string source,
+        Grant grant, CancellationToken cancel = default)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT rights.change_grant($1, $2, $3, $4)";
+        command.Parameters.AddWithValue(source);
+        command.Parameters.AddWithValue(grant.Version);
+        command.Parameters.AddWithValue((int)grant.Allowed);
+        command.Parameters.AddWithValue(grant.ExpiresAt);
+        return (long)(await command.ExecuteScalarAsync(cancel))!;
+    }
+}

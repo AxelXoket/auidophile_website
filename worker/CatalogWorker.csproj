@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../services/ingestion/Ingestion.csproj" />
+    <ProjectReference Include="../services/publication/Publication.csproj" />
+    <ProjectReference Include="../services/public-api/PublicApi.csproj" />
+  </ItemGroup>
+</Project>

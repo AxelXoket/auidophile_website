@@ -1,0 +1,348 @@
+openapi: 3.1.0
+info:
+  title: Headphone catalog
+  version: 1.1.0
+  description: The synthetic flag identifies the demo and its sample offers.
+servers:
+  - url: /api/v1
+paths:
+  /products:
+    get:
+      operationId: listProducts
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/brand'
+        - $ref: '#/components/parameters/form'
+        - $ref: '#/components/parameters/sort'
+      responses:
+        '200':
+          $ref: '#/components/responses/Products'
+        default:
+          $ref: '#/components/responses/Problem'
+  /products/{id}:
+    get:
+      operationId: getProduct
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          $ref: '#/components/responses/Product'
+        default:
+          $ref: '#/components/responses/Problem'
+  /products/{id}/measurements:
+    get:
+      operationId: getMeasurements
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          $ref: '#/components/responses/Measurements'
+        default:
+          $ref: '#/components/responses/Problem'
+  /products/{id}/offers:
+    get:
+      operationId: getOffers
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          $ref: '#/components/responses/Offers'
+        default:
+          $ref: '#/components/responses/Problem'
+  /products/{id}/price-history:
+    get:
+      operationId: getPriceHistory
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          $ref: '#/components/responses/Offers'
+        default:
+          $ref: '#/components/responses/Problem'
+  /search:
+    get:
+      operationId: searchProducts
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/brand'
+        - $ref: '#/components/parameters/form'
+        - $ref: '#/components/parameters/sort'
+      responses:
+        '200':
+          $ref: '#/components/responses/Products'
+        default:
+          $ref: '#/components/responses/Problem'
+  /filters:
+    get:
+      operationId: getFilters
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/brand'
+        - $ref: '#/components/parameters/form'
+        - $ref: '#/components/parameters/sort'
+      responses:
+        '200':
+          $ref: '#/components/responses/Filters'
+        default:
+          $ref: '#/components/responses/Problem'
+  /comparisons:
+    post:
+      operationId: compareProducts
+      parameters:
+        - $ref: '#/components/parameters/lang'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/shipTo'
+        - $ref: '#/components/parameters/currency'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              additionalProperties: false
+              properties:
+                ids:
+                  type: array
+                  minItems: 2
+                  maxItems: 5
+                  uniqueItems: true
+                  items: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        '200':
+          $ref: '#/components/responses/Products'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  parameters:
+    lang:
+      name: lang
+      in: query
+      required: true
+      schema: { type: string, pattern: '^([tT][rR]|[eE][nN])$' }
+    market:
+      name: market
+      in: query
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z]{2}$' }
+    shipTo:
+      name: shipTo
+      in: query
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z]{2}$' }
+    currency:
+      name: currency
+      in: query
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z]{3}$' }
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    q:
+      name: q
+      in: query
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 100 }
+    sort:
+      name: sort
+      in: query
+      schema: { type: string, enum: [name, price-asc] }
+    brand:
+      name: brand
+      in: query
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 16
+        items: { type: string, minLength: 1, maxLength: 100 }
+    form:
+      name: form
+      in: query
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 16
+        items: { type: string, minLength: 1, maxLength: 100 }
+  responses:
+    Problem:
+      description: Invalid input or missing resource. Status codes include 400, 404, 413, 415 and 422.
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [status, title]
+            properties:
+              status: { type: integer, minimum: 400, maximum: 599 }
+              title: { type: string }
+    Product:
+      description: Product response.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    $ref: '#/components/schemas/Product'
+    Products:
+      description: Product list.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    $ref: '#/components/schemas/Products'
+    Measurements:
+      description: Measurements response.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    $ref: '#/components/schemas/Measurements'
+    Offers:
+      description: Offers response.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    $ref: '#/components/schemas/Offers'
+    Filters:
+      description: Filters response.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    $ref: '#/components/schemas/Filters'
+  schemas:
+    Envelope:
+      type: object
+      required: [synthetic, publicationVersion, rightsVersion, asOf, context, data]
+      properties:
+        synthetic: { type: boolean }
+        publicationVersion: { type: integer, minimum: 0 }
+        rightsVersion: { type: integer, minimum: 0 }
+        asOf: { type: string, format: date-time }
+        context:
+          type: object
+          required: [lang, market, shipTo, currency]
+          properties:
+            lang: { type: string, enum: [tr, en] }
+            market: { type: string, pattern: '^[A-Z]{2}$' }
+            shipTo: { type: string, pattern: '^[A-Z]{2}$' }
+            currency: { type: string, pattern: '^[A-Z]{3}$' }
+    Products:
+      type: array
+      items: { $ref: '#/components/schemas/Product' }
+    Product:
+      type: object
+      required: [variant, formLabel, lowestTotal]
+      properties:
+        variant:
+          type: object
+          required: [id, brand, model, form]
+          properties:
+            id: { type: string }
+            brand: { type: string }
+            model: { type: string }
+            form: { type: string }
+        formLabel: { type: string }
+        lowestTotal: { $ref: '#/components/schemas/Amount' }
+        photo:
+          description: Unmodified approved photograph. Show the credit, source and license with the photo.
+          type: [object, 'null']
+          required: [url, width, height, source, credit, license]
+          properties:
+            url: { type: string, pattern: '^/media/products/[a-z0-9-]+/[a-f0-9]{64}\.jpg$' }
+            width: { type: integer, minimum: 1080 }
+            height: { type: integer, minimum: 1080 }
+            source: { type: string, format: uri }
+            credit: { type: string, minLength: 1 }
+            license: { type: string, format: uri }
+          anyOf:
+            - properties: { width: { minimum: 1920 } }
+            - properties: { height: { minimum: 1920 } }
+    Measurements:
+      type: array
+      description: No verified measurements in this demo.
+      maxItems: 0
+    Filters:
+      type: object
+      required: [brands, forms]
+      properties:
+        brands: { type: array, items: { type: string } }
+        forms: { type: array, items: { type: string } }
+    Amount:
+      type: [number, 'null']
+      minimum: 0
+    Offers:
+      type: array
+      items:
+        type: object
+        required: [source, grantVersion, expiresAt, quote, section, total, alertEligible]
+        properties:
+          source: { type: string }
+          grantVersion: { type: integer }
+          expiresAt: { type: string, format: date-time }
+          section: { type: string, enum: [local, import, other] }
+          total: { $ref: '#/components/schemas/Amount' }
+          alertEligible: { type: boolean }
+          quote:
+            type: object
+            required: [variantId, destination, price, shipping, tax, stock, deliveryConfirmed, observedAt]
+            properties:
+              variantId: { type: string }
+              url: { type: string, format: uri }
+              destination:
+                type: object
+                required: [market, shipTo, currency]
+                properties:
+                  market: { type: string }
+                  shipTo: { type: string }
+                  currency: { type: string }
+              price: { type: number, exclusiveMinimum: 0 }
+              shipping: { $ref: '#/components/schemas/Amount' }
+              tax: { $ref: '#/components/schemas/Amount' }
+              stock: { type: [integer, 'null'], minimum: 0 }
+              deliveryConfirmed: { type: boolean }
+              observedAt: { type: string, format: date-time }

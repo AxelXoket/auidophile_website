@@ -1,0 +1,86 @@
+using System.Net;
+using Catalog.Ingestion;
+using Catalog.PublicApi;
+using Catalog.Publication;
+using Npgsql;
+
+if (args is not (["collect" or "publish" or "serve"] or ["collect" or "publish", "--once"]) ||
+    Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
+{
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose collect [--once], publish [--once] or serve.");
+    return 2;
+}
+var settings = new NpgsqlConnectionStringBuilder(connection);
+if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.VerifyFull)
+{
+    Console.Error.WriteLine("Remote PostgreSQL requires SSL Mode=VerifyFull.");
+    return 2;
+}
+
+await using var data = NpgsqlDataSource.Create(settings.ConnectionString);
+if (args[0] == "serve")
+{
+    var port = 5080;
+    if (Environment.GetEnvironmentVariable("CATALOG_PORT") is { } setting &&
+        (!int.TryParse(setting, out port) || port is < 0 or > 65535))
+    {
+        Console.Error.WriteLine("Invalid catalog port.");
+        return 2;
+    }
+    var api = WebApplication.CreateSlimBuilder();
+    api.Configuration.Sources.Clear();
+    api.Logging.ClearProviders();
+    api.WebHost.ConfigureKestrel(k =>
+    {
+        k.AddServerHeader = false;
+        k.Limits.MaxRequestBodySize = 4096;
+        k.Listen(IPAddress.Loopback, port);
+    });
+    await using var server = api.Build();
+    var files = Environment.GetEnvironmentVariable("CATALOG_PHOTOS") ?? Path.Combine(AppContext.BaseDirectory, "originals");
+    server.MapCatalog(new PostgresCatalog(data).ReadAsync, TimeProvider.System, PhotoLibrary.Load(files), synthetic: false);
+    await server.StartAsync();
+    Console.WriteLine(server.Urls.Single());
+    await server.WaitForShutdownAsync();
+    return 0;
+}
+
+using var transport = FeedClient.CreateTransport();
+var client = new FeedClient(transport, TimeProvider.System);
+var queue = new FeedQueue(data);
+Task<string> Next(CancellationToken cancel) => args[0] == "collect"
+    ? queue.CollectNext(client, cancel)
+    : PostgresPublisher.ApplyNextAsync(data, cancel);
+
+if (args.Length == 2)
+{
+    var status = await Next(CancellationToken.None);
+    Console.WriteLine(status);
+    return status is "idle" or "queued" or "published" or "unchanged" ? 0 : 1;
+}
+
+var builder = Host.CreateApplicationBuilder();
+builder.Logging.ClearProviders();
+builder.Services.AddHostedService(_ => new RefreshLoop(Next));
+using var host = builder.Build();
+await host.RunAsync();
+return 0;
+
+internal sealed class RefreshLoop(Func<CancellationToken, Task<string>> next) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            string status;
+            try { status = await next(stoppingToken); }
+            catch (Exception error) when (error is NpgsqlException or TimeoutException)
+            {
+                status = "database_error";
+            }
+            if (status != "idle") Console.WriteLine($"{DateTimeOffset.UtcNow:O} {status}");
+            if (status is "idle" or "database_error")
+                await Task.Delay(TimeSpan.FromSeconds(status == "idle" ? 1 : 5), stoppingToken);
+        }
+    }
+}

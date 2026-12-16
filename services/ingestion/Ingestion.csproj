@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+    <EmbeddedResource Include="approved-photos.json" />
+    <ProjectReference Include="../../contracts/Catalog.Contracts.csproj" />
+  </ItemGroup>
+</Project>

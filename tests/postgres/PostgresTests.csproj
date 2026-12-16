@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" />
+    <ProjectReference Include="../../demo/Demo.csproj" />
+    <ProjectReference Include="../../services/accounts/Accounts.csproj" />
+    <ProjectReference Include="../../worker/CatalogWorker.csproj" ReferenceOutputAssembly="false" />
+    <Compile Include="../LoopbackClient.cs" Link="LoopbackClient.cs" />
+    <Compile Include="../FeedFixture.cs" Link="FeedFixture.cs" />
+  </ItemGroup>
+</Project>
