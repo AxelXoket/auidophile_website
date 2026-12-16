@@ -8,6 +8,8 @@ Audiophile verifies headphone listings against manufacturer and independent sour
 ## Features
 
 - Browse and search verified variants. Filter by form and compare up to five products.
+- [Preview two live directories](worker/README.md#directory-discovery) or refresh a private review list. Directory matches alone cannot publish products or prices.
+- Sign in with Google or verify an email address and sign in with a username or email and password. Add an authenticator app and generate one-time recovery codes.
 - Read offers by seller market, shipping destination, and currency. Offers disappear from current results when they expire.
 - Show reviewed original photos with their source and license. See [Product Photos](services/ingestion/README.md#product-photos).
 - Save a persistent personal collection after signing in. Free accounts can save headphones. Chat and deep research are Premium features with no processing provider connected yet.
@@ -16,14 +18,15 @@ Audiophile verifies headphone listings against manufacturer and independent sour
 
 ```text
 Approved product lists -> Collection and validation -> PostgreSQL publication -> Public catalog API
+Headphone directories -> Private review list
                                              Separate account service -> Personal collections
 ```
 
-The [catalog worker](worker/README.md) runs separate collection, publication, and read processes. Publication checks source rights and product evidence before updating the catalog. The [account service](services/accounts/README.md) reads published variant IDs and controls access to private collections.
+The [catalog worker](worker/README.md) runs separate discovery, collection, publication, and read processes. Publication checks source rights and product evidence before updating the catalog. The [account service](services/accounts/README.md) reads published variant IDs and controls access to private collections.
 
 ## Privacy and Security
 
-The public API serves catalog data and does not handle account sessions. The account service uses HTTPS and does not store Google email addresses, profile photos, or access tokens. The local demo listens on loopback and uses test data. See the [account service instructions](services/accounts/README.md) for deployment requirements.
+The public API serves catalog data and does not handle account sessions. The account service uses HTTPS and does not store Google email addresses, profile photos, or access tokens. Local registration sends a verification code through a configured mail provider. Risky requests require a verified challenge. The local demo listens on loopback and uses test data. See the [account service instructions](services/accounts/README.md) for deployment requirements.
 
 ## Quick Start
 
@@ -49,20 +52,20 @@ France returns a total of 515 EUR. The total for Turkey is empty because shippin
 
 ## Stack
 
-C# and .NET 10, ASP.NET Core, and PostgreSQL 18.7. The public and account APIs have separate OpenAPI 3.1 contracts.
+C# and .NET 10, ASP.NET Core, and PostgreSQL 18.7. The public and account APIs have separate OpenAPI 3.1 contracts. Source Link is disabled because the GitHub provider in SDK 10.0.405 rejects 64-character Git revisions. The repository uses SHA-256.
 
 ## Repository Layout
 
 | Directory | Purpose |
 | --- | --- |
 | [contracts](contracts/Catalog.cs) | Shared types and [API contracts](contracts/) |
-| [database](database/001_catalog.sql) | Schemas, roles, publication, and the public read view |
+| [database](database/) | Schemas, roles, publication, and catalog reads. See [migration order](worker/README.md#processes) |
 | [demo](demo/Program.cs) | Local catalog entry point for synthetic data |
 | [ingestion](services/ingestion/README.md) | Sample observations and review of original photos |
 | [publication](services/publication/README.md) | Variant, price, sequence, and source-rights checks |
 | [public-api](services/public-api/README.md) | Catalog, offers, and comparisons |
 | [accounts](services/accounts/README.md) | Sessions, personal collections, and membership access |
-| [worker](worker/README.md) | Collection, publication, and public API processes |
+| [worker](worker/README.md) | Discovery, collection, publication, and public API processes |
 | [tests](tests/Program.cs) | Service behavior checks and integration tests |
 
 ## API Endpoints
@@ -84,7 +87,7 @@ dotnet tests/postgres/bin/Debug/net10.0/PostgresTests.dll -noColor -reporter ver
 
 ## Known Limitations
 
-The catalog is published as one projection and read as one document. Pagination and incremental publishing remain future work.
+List, filter, and search requests still load all eligible variants. See [catalog reads](services/public-api/README.md#database-reads). There is no browser interface. A live directory entry does not establish store availability, a price, or permission to display a product photo.
 
 The demo contains no live feed configuration. Its prices, stock, and dates are synthetic. Do not use them to make purchase decisions. The demo has no login, persistent account, or payment flow. The temporary database uses local connections without TLS. Keep the demo off the public internet.
 

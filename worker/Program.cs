@@ -4,10 +4,18 @@ using Catalog.PublicApi;
 using Catalog.Publication;
 using Npgsql;
 
-if (args is not (["collect" or "publish" or "serve"] or ["collect" or "publish", "--once"]) ||
+if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
+{
+    using var preview = FeedClient.CreateTransport();
+    var result = await new DiscoverySources(preview).Fetch(args[1], null, CancellationToken.None);
+    Console.WriteLine($"{args[1]} {result.Status} count={result.Items?.Length ?? 0} sha256={result.Digest}");
+    return result.Status == "received" ? 0 : 1;
+}
+
+if (args is not (["collect" or "publish" or "serve" or "discover"] or ["collect" or "publish" or "discover", "--once"]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose collect [--once], publish [--once] or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish or serve.");
     return 2;
 }
 var settings = new NpgsqlConnectionStringBuilder(connection);
@@ -48,25 +56,29 @@ if (args[0] == "serve")
 using var transport = FeedClient.CreateTransport();
 var client = new FeedClient(transport, TimeProvider.System);
 var queue = new FeedQueue(data);
-Task<string> Next(CancellationToken cancel) => args[0] == "collect"
-    ? queue.CollectNext(client, cancel)
-    : PostgresPublisher.ApplyNextAsync(data, cancel);
+var directories = new DiscoverySources(transport);
+Task<string> Next(CancellationToken cancel) => args[0] switch
+{
+    "collect" => queue.CollectNext(client, cancel),
+    "discover" => directories.Refresh(data, cancel),
+    _ => PostgresPublisher.ApplyNextAsync(data, cancel)
+};
 
 if (args.Length == 2)
 {
     var status = await Next(CancellationToken.None);
     Console.WriteLine(status);
-    return status is "idle" or "queued" or "published" or "unchanged" ? 0 : 1;
+    return status is "idle" or "queued" or "published" or "unchanged" or "imported" ? 0 : 1;
 }
 
 var builder = Host.CreateApplicationBuilder();
 builder.Logging.ClearProviders();
-builder.Services.AddHostedService(_ => new RefreshLoop(Next));
+builder.Services.AddHostedService(_ => new RefreshLoop(Next, args[0] == "discover" ? 60 : 1));
 using var host = builder.Build();
 await host.RunAsync();
 return 0;
 
-internal sealed class RefreshLoop(Func<CancellationToken, Task<string>> next) : BackgroundService
+internal sealed class RefreshLoop(Func<CancellationToken, Task<string>> next, int idleSeconds) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -80,7 +92,7 @@ internal sealed class RefreshLoop(Func<CancellationToken, Task<string>> next) : 
             }
             if (status != "idle") Console.WriteLine($"{DateTimeOffset.UtcNow:O} {status}");
             if (status is "idle" or "database_error")
-                await Task.Delay(TimeSpan.FromSeconds(status == "idle" ? 1 : 5), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(status == "idle" ? idleSeconds : 5), stoppingToken);
         }
     }
 }

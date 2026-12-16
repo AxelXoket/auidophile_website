@@ -48,13 +48,28 @@ public static class ProductFeed
                     @"\b(cables?|case|pads?|adapter|dac|amp|amplifier|bundle|replacement|headband)\b",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 throw Invalid();
-            var id = "gtin-" + Gtin(Text(product, "gtin"));
+            var id = "gtin-" + Identifier(product);
             var variant = new Variant(id, name, model, form);
             var offer = product.TryGetProperty("offers", out var value)
                 ? ReadOffer(value, id, source, modified) : null;
             if (!items.TryAdd(id, new(variant, mpn, offer))) throw Invalid();
         }
         return new(modified, Convert.ToHexStringLower(SHA256.HashData(bytes.Span)), [.. items.Values]);
+    }
+
+    private static string Identifier(JsonElement product)
+    {
+        string? found = null;
+        foreach (var field in product.EnumerateObject())
+        {
+            if (field.Name is not ("gtin" or "gtin8" or "gtin12" or "gtin13" or "gtin14")) continue;
+            var raw = Text(product, field.Name);
+            if (field.Name != "gtin" && field.Name != $"gtin{raw.Length}") throw Invalid();
+            var current = Gtin(raw);
+            if (found != null && found != current) throw Invalid();
+            found = current;
+        }
+        return found ?? throw Invalid();
     }
 
     private static string Gtin(string value)

@@ -34,6 +34,12 @@ public static class DiscoveryChecks
             That(item.Variant.Id == Id && item.Variant.Form == "over-ear" && item.Mpn == "A1");
             Product(list)["gtin"] = "04006381333931";
             That(Read(list).Items.Single() == item);
+            Product(list)["gtin13"] = "4006381333931";
+            That(Read(list).Items.Single() == item);
+            Product(list).AsObject().Remove("gtin");
+            That(Read(list).Items.Single() == item);
+            Reject(p => p["gtin13"] = "04006381333931");
+            Reject(p => p["gtin12"] = "036000291452");
             foreach (var code in new[] { "4006381333932", "400638133393", "00000000", "40063813339A1" })
                 Reject(p => p["gtin"] = code);
             Reject(p => p["brand"] = "Another");

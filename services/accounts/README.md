@@ -14,13 +14,25 @@ A 503 response means processing is unavailable. The service starts no payment, r
 
 The [root verification commands](../../README.md#verification) run the [account tests](../../tests/postgres/AccountTests.cs) over real HTTPS with a temporary PostgreSQL database. The [local identity fixture](../../tests/postgres/AccountHost.cs) issues one-time codes and signed responses. A Google connection and credentials are unnecessary for these tests.
 
+[Access tests](../../tests/postgres/AccessTests.cs) use local mail and challenge responses. They cover delayed delivery, email verification, password sign-in, session persistence across restarts, concurrent authenticator codes, and recovery. No provider account is required.
+
 ## Standalone Service
 
-Use a separate, persistent PostgreSQL 18.7 environment. Apply [001](../../database/001_catalog.sql) once, then apply [002](../../database/002_accounts.sql). The first migration creates cluster-level roles. The second stops without deleting data if old test records lack a verified account. The application role should only belong to `catalog_account`. Do not grant admin, BYPASSRLS, or schema modification privileges. The publication process populates products in the same database. The account service only sees published variant IDs.
+Use a persistent PostgreSQL 18.7 database with the [ordered migrations](../../worker/README.md#processes), including [005](../../database/005_access.sql). Migration 002 stops without deleting data if old test records lack a verified account. Give the login role only `catalog_account` membership. Do not grant admin, BYPASSRLS, or schema modification privileges. The account service sees only the published variant IDs from the catalog.
 
-1. Create a web client for [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect). Register the bare HTTPS origin plus `/auth/google/callback` as its redirect URI. The origin must contain no path or query.
-2. Set `ACCOUNT_ORIGIN`, `ACCOUNT_DATABASE`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`. Use a secret store for the database connection string and client secret. Remote PostgreSQL requires `SSL Mode=VerifyFull`. Configure the Kestrel HTTPS certificate in the runtime environment.
-3. Run the commands below from the repository root. Route catalog requests to the public service. Preserve the external HTTPS origin and Host on account requests. Keep callback queries, cookies, and request verification tokens out of logs.
+Keep credentials in a secret store. Configure all instances with the same keys and HTTPS origin.
+
+| Setting | Purpose |
+| --- | --- |
+| `ACCOUNT_ORIGIN`, `ACCOUNT_DATABASE` | Bare HTTPS origin without a path or query and the account connection string. Use `SSL Mode=VerifyFull` remotely. Configure Kestrel TLS separately. |
+| `ACCOUNT_INDEX_KEY` | A stable, random 32-byte key encoded as Base64. Changing it breaks credential lookups and recovery codes. |
+| `ACCOUNT_KEYRING`, `ACCOUNT_CERTIFICATE`, `ACCOUNT_CERTIFICATE_PASSWORD` | Existing private, shared, absolute directory outside the checkout and a PFX file with its private key and password. Back up the ring and keys separately. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) web client. Register the origin plus `/auth/google/callback`. Google sign-in returns 503 when disabled. |
+| `RESEND_API_KEY`, `ACCOUNT_SENDER` | [Resend](https://resend.com/docs/api-reference/emails/send-email) key and verified sender for new registrations. Missing settings return 503. |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | [Managed Turnstile](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) site and server keys. Required challenges fail closed without them. |
+| `ACCOUNT_EDGE`, `RISK_NETWORKS` | Optional exact proxy IP and comma-separated risk CIDRs. The trusted proxy must overwrite `X-Client-IP` and `X-Network-Risk`. Only `clear` lowers the edge risk. |
+
+Run the commands below from the repository root. Route public catalog traffic separately. Preserve the external HTTPS origin and Host. Keep credentials, cookies, callback queries, verification tokens, authenticator secrets, and recovery codes out of logs.
 
 ```powershell
 dotnet restore services/accounts/Accounts.csproj --locked-mode
@@ -30,11 +42,23 @@ dotnet services/accounts/bin/Debug/net10.0/Accounts.dll
 
 ## Request Flow
 
-- `GET /auth/google` starts sign-in. A successful callback redirects to `GET /api/v1/me`. The response includes the membership and the request verification token.
-- Writes require the same session's cookies and the `X-CSRF-Token` header. The service resolves account identity and membership itself.
+1. Call `GET /auth/session`. Keep cookies and send `csrfToken` as `X-CSRF-Token` on JSON writes. Refresh it after sign-in.
+2. Send `username`, `email`, `password`, and `confirmation` to `POST /auth/register`. Use 3 to 32 ASCII username characters and a password of at least 15 characters. A generic 202 acknowledges the request. Enter the eight-digit code in the same browser with `POST /auth/verify-email` within ten minutes. Five incorrect attempts exhaust a ticket. Successful verification creates a free account.
+3. Use `POST /auth/login` with `identifier` (username or email), `password`, and optional `remember`. Alternatively, open `GET /auth/google`. For Google with persistence or CAPTCHA, submit a form to `POST /auth/google` with `__RequestVerificationToken`, optional `remember=true`, and `captcha`. Google and local credentials create separate identities. They never merge automatically.
+4. On 403 with `captcha_required`, render the widget with the returned `siteKey` and `action`. Submit its token as `captcha` on the same operation. The server checks success, origin host, action, age, and reuse. Low-risk traffic proceeds automatically. A 429 requires waiting.
+5. Local success returns 204. Google success redirects to `GET /api/v1/me` for membership and a write token. Either flow can instead return 202 with `next: authenticator`. Submit a code to `POST /auth/factor` within five minutes and five attempts. A client must handle this response even on the Google callback.
+
+## Authenticator and Collection
+
+Within five minutes of a fresh sign-in, call `POST /api/v1/authenticator/setup`. Import the returned URI locally or render a QR code on the device. Confirm with `enrollment` and a six-digit code at `POST /api/v1/authenticator/confirm`. Use a standard TOTP app with SHA-1 and a 30-second period. The server allows one time step of drift and rejects reuse. Confirmation revokes other sessions. Keep the eight single-use recovery codes offline. There is no password reset or authenticator replacement flow.
+
 - `PUT /api/v1/collection/{id}` saves a published variant once. `GET /api/v1/collection` lists the saved variants. A delisted variant returns `available: false` and can still be removed with `DELETE /api/v1/collection/{id}`.
 - `POST /api/v1/logout` ends the current session. `DELETE /api/v1/me` permanently deletes the account, all sessions, and the personal collection.
 
 ## Deployment Limits
 
-The session cookie lasts at most eight hours for the single-process setup. Its keys are kept in memory. Users sign in again after a restart. The collection stays in PostgreSQL. Give account access only to the trusted database role. This service sets the session context. Before a production launch, verify the live Google callback, shared key management for multiple processes, session cleanup, rate limits, and database restoration.
+Sessions expire after eight hours by default. Selecting `remember` persists a protected session for up to 30 days with no sliding extension. The cookie contains no password. PostgreSQL holds keyed username and email digests, salted password hashes, encrypted TOTP secrets, and recovery code digests.
+
+Registration uses a bounded in-memory queue with 64 slots and four concurrent deliveries. A process restart can lose pending requests. Jobs older than 30 seconds are discarded. Watch `registration.delivery_failures` and allow a minute before retrying. The provider receives the email address and code. Challenge verification sends the response token to Cloudflare. Direct public connections without a risk list require a challenge. VPN, tunnel, and proxy coverage depends on the configured networks and trusted edge signals.
+
+Before deployment, verify real mail delivery, Google callback, challenge rendering, key backup and restoration, session cleanup, and rate limits across instances. This repository provides the API only.

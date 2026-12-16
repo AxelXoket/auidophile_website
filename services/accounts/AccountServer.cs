@@ -16,7 +16,7 @@ public static class AccountServer
     private const string Issuer = "https://accounts.google.com";
 
     public static void Configure(WebApplicationBuilder builder, Uri origin, string connection,
-        string clientId, string clientSecret)
+        string? clientId, string? clientSecret, AccessOptions? access = null)
     {
         if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 ||
             origin.PathAndQuery != "/" || origin.Fragment.Length != 0)
@@ -32,15 +32,27 @@ public static class AccountServer
         services.AddSingleton(origin);
         services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
         services.AddScoped<AccountSession>();
-        // A single process holds cookie keys. Restarting requires a new sign-in.
-        services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSingleton(access ?? new AccessOptions(RandomNumberGenerator.GetBytes(32)));
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<AccessSecurity>();
+        services.AddSingleton<RegistrationMail>();
+        services.AddHostedService(sp => sp.GetRequiredService<RegistrationMail>());
+        services.AddHttpClient("access", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(8);
+            client.MaxResponseContentBufferSize = 65536;
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            UseProxy = false, AllowAutoRedirect = false, UseCookies = false
+        }).RemoveAllLoggers();
+        if (access == null) services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddAntiforgery(options =>
         {
             options.HeaderName = "X-CSRF-Token";
             options.Cookie.Name = "__Host-csrf";
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         });
-        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+        var auth = services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
                 options.Cookie.Name = "__Host-session";
@@ -49,8 +61,9 @@ public static class AccountServer
                 options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                 options.SlidingExpiration = false;
                 options.ExpireTimeSpan = TimeSpan.FromHours(8);
-            })
-            .AddOpenIdConnect(Google, options =>
+            });
+        if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret)) return;
+        auth.AddOpenIdConnect(Google, options =>
             {
                 options.Authority = Issuer;
                 options.ClientId = clientId;
@@ -93,24 +106,11 @@ public static class AccountServer
             return;
         }
 
-        var http = context.HttpContext;
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var data = http.RequestServices.GetRequiredService<NpgsqlDataSource>();
-        await using var command = data.CreateCommand(
-            "SELECT accounts.sign_in($1, $2) WHERE row_security_active('accounts.collection')");
-        command.Parameters.AddWithValue(SHA256.HashData(Encoding.UTF8.GetBytes(Issuer + "/" + subject)));
-        command.Parameters.AddWithValue(AccountSession.Digest(token));
-        if (await command.ExecuteScalarAsync(http.RequestAborted) is not true)
-        {
-            context.HandleResponse();
-            await Results.Problem(statusCode: 503).ExecuteAsync(http);
-            return;
-        }
-
-        context.Principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, token)], CookieAuthenticationDefaults.AuthenticationScheme));
-        context.Properties = new AuthenticationProperties();
-        context.ReturnUri = "/api/v1/me";
+        context.HandleResponse();
+        var result = await AccessEndpoints.Begin(context.HttpContext,
+            SHA256.HashData(Encoding.UTF8.GetBytes(Issuer + "/" + subject)), null,
+            context.Properties?.Items.ContainsKey("remember") == true);
+        await result.ExecuteAsync(context.HttpContext);
     }
 
     public static WebApplication Build(WebApplicationBuilder builder)
@@ -130,14 +130,13 @@ public static class AccountServer
             }
             try { await next(http); }
             catch (Exception error) when (!http.Response.HasStarted &&
-                error is NpgsqlException or TimeoutException or HttpRequestException or AuthenticationFailureException)
+                error is NpgsqlException or TimeoutException or HttpRequestException or AuthenticationFailureException
+                    or System.Text.Json.JsonException or CryptographicException or TaskCanceledException)
             {
                 await Results.Problem(statusCode: 503).ExecuteAsync(http);
             }
         });
         app.UseAuthentication();
-        app.MapGet("/auth/google", () => Results.Challenge(
-            new AuthenticationProperties { RedirectUri = "/api/v1/me" }, [Google]));
         AccountEndpoints.Map(app);
         return app;
     }

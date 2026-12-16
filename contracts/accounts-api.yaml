@@ -1,19 +1,198 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.0.0
+  version: 1.1.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
 security:
   - session: []
 paths:
+  /auth/session:
+    get:
+      operationId: readSignInOptions
+      security: []
+      responses:
+        '200':
+          description: CSRF token for the current browser and Google availability. Refresh after sign-in.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrfToken, google]
+                properties:
+                  csrfToken: { type: string }
+                  google: { type: boolean }
+  /auth/register:
+    post:
+      operationId: requestEmailVerification
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password, confirmation]
+              properties:
+                username: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$' }
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, format: password, minLength: 15, maxLength: 256 }
+                confirmation: { type: string, format: password }
+                captcha: { type: string, maxLength: 2048 }
+      responses:
+        '202': { description: Generic receipt. A delivered code is bound to this browser for ten minutes. }
+        '403': { $ref: '#/components/responses/Challenge' }
+        '422': { description: Invalid registration fields. }
+        '429': { $ref: '#/components/responses/Limited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/verify-email:
+    post:
+      operationId: verifyEmail
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[0-9]{8}$' }
+      responses:
+        '204': { description: Free account created. Continue to sign in. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/login:
+    post:
+      operationId: signInLocally
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, description: Username or email address. }
+                password: { type: string, format: password }
+                remember: { type: boolean, default: false, description: Persist the session for 30 days. }
+                captcha: { type: string, maxLength: 2048 }
+      responses:
+        '204': { description: Session cookie issued. }
+        '202': { $ref: '#/components/responses/SecondFactor' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Challenge' }
+        '422': { description: Missing or oversized credentials. }
+        '429': { $ref: '#/components/responses/Limited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /auth/factor:
+    post:
+      operationId: verifyAuthenticator
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^([0-9]{6}|[0-9A-Fa-f]{32})$' }
+      responses:
+        '204': { description: Session issued after consuming a TOTP step or a single recovery code. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/authenticator/setup:
+    post:
+      operationId: startAuthenticatorSetup
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200':
+          description: Show locally as an otpauth QR code or manual secret. Never log the URI.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uri, enrollment]
+                properties:
+                  uri: { type: string, format: uri }
+                  enrollment: { type: string }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/authenticator/confirm:
+    post:
+      operationId: confirmAuthenticator
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, enrollment]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+                enrollment: { type: string }
+      responses:
+        '200':
+          description: Save these recovery codes once. Other sessions are signed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recoveryCodes]
+                properties:
+                  recoveryCodes:
+                    type: array
+                    minItems: 8
+                    maxItems: 8
+                    uniqueItems: true
+                    items: { type: string, pattern: '^[0-9A-F]{32}$' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Already configured or fresh login required. }
+        '422': { description: Invalid enrollment. }
+        '429': { $ref: '#/components/responses/Limited' }
   /auth/google:
+    post:
+      operationId: startGoogleWithOptions
+      description: Submit the form as a top-level navigation. For JSON send X-CSRF-Token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [__RequestVerificationToken]
+              properties:
+                __RequestVerificationToken: { type: string }
+                remember: { type: boolean, default: false }
+                captcha: { type: string, maxLength: 2048 }
+          application/json:
+            schema:
+              type: object
+              properties:
+                remember: { type: boolean, default: false }
+                captcha: { type: string, maxLength: 2048 }
+      responses:
+        '302': { description: Continue to Google. }
+        '403': { $ref: '#/components/responses/Challenge' }
+        '429': { $ref: '#/components/responses/Limited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     get:
       operationId: signInWithGoogle
       security: []
       responses:
         '302': { description: Continue with Google using the authorization code flow with PKCE. }
+        '403': { $ref: '#/components/responses/Challenge' }
+        '429': { $ref: '#/components/responses/Limited' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /auth/google/callback:
     get:
@@ -25,6 +204,7 @@ paths:
         - { in: query, name: error, schema: { type: string } }
       responses:
         '302': { description: Set the session cookie and return to /api/v1/me. }
+        '202': { $ref: '#/components/responses/SecondFactor' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/me:
@@ -156,10 +336,22 @@ components:
     Csrf:
       in: header
       name: X-CSRF-Token
-      description: Send the token from GET /api/v1/me with the corresponding anti-forgery cookie.
+      description: Send the token from GET /auth/session or GET /api/v1/me with the matching anti-forgery cookie.
       required: true
       schema: { type: string, minLength: 1 }
   responses:
+    Limited: { description: Too many requests. Wait before retrying. }
+    Challenge:
+      description: Invalid CSRF or a required managed CAPTCHA. Use the siteKey and action when code is captcha_required.
+    SecondFactor:
+      description: Submit a code to /auth/factor in this browser within five minutes. No session has been issued.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [next]
+            properties:
+              next: { const: authenticator }
     Unauthenticated: { description: Sign in again. }
     Forbidden: { description: Missing Premium access or invalid anti-forgery token. }
     Unavailable: { description: Operation unavailable. }

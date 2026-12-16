@@ -9,6 +9,7 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
     IReadOnlyDictionary<string, ProductPhoto>? photos = null)
 {
     private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(30);
+    private ILookup<string, Listing>? byVariant;
 
     public IEnumerable<Offer> Offers(string id, bool history = false)
     {
@@ -16,7 +17,9 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
         var required = Usage.Display;
         if (history) required |= Usage.History;
         if (search) required |= Usage.Search;
-        foreach (var item in history ? snapshot.History : snapshot.Listings)
+        IEnumerable<Listing> items = history ? snapshot.History :
+            (byVariant ??= snapshot.Listings.ToLookup(x => x.Quote.VariantId, StringComparer.Ordinal))[id];
+        foreach (var item in items)
         {
             var q = item.Quote;
             if (q.VariantId != id || q.Destination != requested || q.ObservedAt > now ||

@@ -26,6 +26,8 @@ internal static class AccountEndpoints
         member.MapPut("/collection/{id}", Save);
         member.MapDelete("/collection/{id}", Remove);
         var closing = Protected(closing: true);
+        AccessEndpoints.Map(app, closing, app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationOptions>>()
+            .Value.Schemes.Any(s => s.Name == "Google"));
         closing.MapPost("/logout", (HttpContext http, AccountSession session) => Close(http, session, false));
         closing.MapDelete("/me", (HttpContext http, AccountSession session) => Close(http, session, true));
 

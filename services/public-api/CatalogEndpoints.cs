@@ -8,7 +8,7 @@ namespace Catalog.PublicApi;
 public static class CatalogEndpoints
 {
     public static void MapCatalog(this WebApplication app,
-        Func<CancellationToken, Task<Snapshot>> read, TimeProvider clock,
+        Func<CatalogRead, CancellationToken, Task<Snapshot>> read, TimeProvider clock,
         IReadOnlyDictionary<string, ProductPhoto>? photos = null, bool synthetic = true)
     {
         app.Use(async (http, next) =>
@@ -35,7 +35,7 @@ public static class CatalogEndpoints
         {
             var photo = photos?.GetValueOrDefault(id);
             if (photo is null || photo.Sha256 != hash) return Results.NotFound();
-            var snapshot = await read(http.RequestAborted);
+            var snapshot = await read(new([id], null), http.RequestAborted);
             if (!snapshot.Variants.Contains(photo.Variant) ||
                 !photo.Visible(snapshot, photo.Variant, clock.GetUtcNow(), search: false))
                 return Results.NotFound();
@@ -55,7 +55,12 @@ public static class CatalogEndpoints
             bool browse = route is "products" or "search" or "filters";
             var context = CatalogQuery.Parse(request.Query, browse, route == "search");
             string[]? ids = route == "comparisons" ? await ReadIds(request) : null;
-            var snapshot = await read(request.HttpContext.RequestAborted);
+            var selection = browse ? null : ids ?? [(string)request.RouteValues["id"]!];
+            var query = new CatalogRead(selection,
+                route is "filters" or "products/{id}/measurements" ? null :
+                    new Destination(context.Market, context.ShipTo, context.Currency),
+                route == "products/{id}/price-history");
+            var snapshot = await read(query, request.HttpContext.RequestAborted);
             var now = clock.GetUtcNow();
             var view = new CatalogView(snapshot, context, now, route == "search", photos);
             IResult Ok(object data) => Results.Ok(new

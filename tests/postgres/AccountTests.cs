@@ -47,18 +47,21 @@ public sealed partial class CatalogTests
         return ((string)me["csrfToken"]!, cookie.Split(';')[0]);
     }
 
-    [Fact]
-    public async Task RejectsInvalidLogin()
+    [Theory]
+    [InlineData("state")]
+    [InlineData("nonce")]
+    [InlineData("audience")]
+    [InlineData("expired")]
+    [InlineData("issuer")]
+    [InlineData("signature")]
+    public async Task RejectsInvalidLogin(string fault)
     {
         var db = await Published();
         await using var host = new AccountHost(fixture.Connection(db, "test_account"));
         using var client = await host.Client();
-        foreach (var fault in new[] { "state", "nonce", "audience", "expired", "issuer", "signature" })
-        {
-            using var result = await host.Login(client, "101", fault);
-            Assert.Equal(401, (int)result.StatusCode);
-            await Request(client, HttpMethod.Get, "me", 401);
-        }
+        using var result = await host.Login(client, "101", fault);
+        Assert.Equal(401, (int)result.StatusCode);
+        await Request(client, HttpMethod.Get, "me", 401);
         await using var admin = await fixture.Connect(db);
         Assert.Equal(0L, await Scalar(admin, "SELECT count(*) FROM accounts.member"));
         client.DefaultRequestHeaders.Host = "invalid.example";
@@ -234,7 +237,7 @@ public sealed partial class CatalogTests
         await using var monitor = await fixture.Connect(db);
         await using var first = await fixture.Connect(db, "test_account");
         await using var second = await fixture.Connect(db, "test_account");
-        await Execute(first, "SELECT accounts.sign_in(sha256('s'), sha256('t'))");
+        await Execute(monitor, "SELECT accounts.sign_in(sha256('s'), sha256('t'))");
         const string enter = "SELECT accounts.enter_session(sha256('t'), true)";
         await using var transaction = await first.BeginTransactionAsync(Cancel);
         Assert.Equal(false, await Scalar(first, enter));

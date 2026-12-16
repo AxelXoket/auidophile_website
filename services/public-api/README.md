@@ -10,3 +10,7 @@ Pass the language, seller market, shipping destination, and currency separately 
 Shared caching is disabled for all responses. Price history is not used to trigger alerts. The [HTTP checks](tests/ApiChecks.cs) start a real server on a temporary local port. See [Verification](../../README.md#verification).
 
 Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo. Direct photo requests still check the current grant, model, and file digest. Missing or withdrawn content returns 404. An unavailable catalog view returns 503.
+
+## Database Reads
+
+The HTTP service calls [read_model.slice](../../database/008_catalog_reads.sql) with the requested variant IDs and offer destination. A single statement reads the publication version, active grants, and matching data. Only the price history endpoint requests historical samples. Detail and comparison requests limit the variant IDs. List, filter, and search still load the eligible variants before filtering in the service. They have no server-side pagination. The full catalog view remains available for snapshot checks.

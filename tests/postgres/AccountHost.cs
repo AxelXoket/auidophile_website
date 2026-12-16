@@ -27,7 +27,8 @@ internal sealed class AccountHost : IAsyncDisposable
     private readonly GoogleTransport google = new();
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public AccountHost(string connection, int pool = 1)
+    public AccountHost(string connection, int pool = 1, Action<IServiceCollection>? configure = null,
+        bool googleEnabled = true)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -42,7 +43,9 @@ internal sealed class AccountHost : IAsyncDisposable
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.Sources.Clear();
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, l => l.UseHttps(certificate)));
-        AccountServer.Configure(builder, origin, database.ConnectionString, "local-client", "local-secret");
+        AccountServer.Configure(builder, origin, database.ConnectionString,
+            googleEnabled ? "local-client" : null, googleEnabled ? "local-secret" : null);
+        configure?.Invoke(builder.Services);
         builder.Services.Configure<OpenIdConnectOptions>("Google", google.Configure);
         app = AccountServer.Build(builder);
     }
@@ -58,9 +61,10 @@ internal sealed class AccountHost : IAsyncDisposable
     public SecurityKey VerificationKey => app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
         .Get("Google").Configuration!.SigningKeys.Single();
 
-    public async Task<HttpResponseMessage> Login(HttpClient client, string subject, string fault = "")
+    public async Task<HttpResponseMessage> Login(HttpClient client, string subject, string fault = "", HttpContent? form = null)
     {
-        using var challenge = await client.GetAsync("/auth/google", Cancel);
+        using var challenge = form == null ? await client.GetAsync("/auth/google", Cancel)
+            : await client.PostAsync("/auth/google", form, Cancel);
         Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
         var redirect = challenge.Headers.Location!;
         Assert.Equal("accounts.google.com", redirect.Host);

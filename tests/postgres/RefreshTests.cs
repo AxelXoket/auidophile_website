@@ -350,6 +350,29 @@ public sealed partial class CatalogTests
     }
 
     [Fact]
+    public async Task IdenticalResponseUpdatesTheConditionalRequestTag()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var feeds = new RefreshDb(fixture, db);
+        await using var admin = await fixture.Connect(db);
+        await feeds.Register("shop", false);
+        var document = List(FeedTime);
+        await feeds.Import("shop", document);
+        await Due(admin, "shop");
+        Assert.Equal("unchanged", await feeds.Receive("shop", document, "\"v2\""));
+        await Due(admin, "shop");
+        using var http = new HttpClient(new Transport(request =>
+        {
+            Assert.Equal("\"v2\"", request.Headers.IfNoneMatch.Single().Tag);
+            return new HttpResponseMessage(HttpStatusCode.NotModified);
+        }));
+        Assert.Equal("unchanged", await feeds.Queue.CollectNext(new FeedClient(http, TimeProvider.System), Cancel));
+        Assert.Equal("\"v2\"", await Scalar(admin, "SELECT etag FROM ingestion.feed"));
+        Assert.Equal(1L, await Scalar(admin, "SELECT published FROM ingestion.feed"));
+        Assert.Equal(0L, await Scalar(admin, "SELECT count(*) FROM ingestion.outbox"));
+    }
+
+    [Fact]
     public async Task LeasesAndBackoffSurviveRestart()
     {
         var db = await fixture.CreateDatabase();

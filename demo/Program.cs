@@ -68,7 +68,7 @@ public static class DemoServer
         else
         {
             source ??= Seed(clock.GetUtcNow(), photos);
-            app.MapCatalog(_ => Task.FromResult(source.Read(clock.GetUtcNow())), clock, photos);
+            app.MapCatalog((_, _) => Task.FromResult(source.Read(clock.GetUtcNow())), clock, photos);
         }
         return app;
     }

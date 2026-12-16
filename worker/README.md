@@ -1,6 +1,6 @@
 # Automatic Catalog Refresh
 
-The worker discovers headphones from approved HTTPS product lists. A manufacturer and independent source must corroborate the same product before it enters the catalog. This connector processes complete list documents. General web search, public retailer pages, HTML, and pagination are outside its scope. Live sources are unconfigured by default.
+The worker discovers candidates in two public directories and separately processes approved HTTPS product lists. A manufacturer and independent source must corroborate the same product before it enters the catalog. The product connector expects complete documents. General web search, retailer HTML, and pagination are outside its scope. Automatic downloads require explicit source grants.
 
 ## Local Verification
 
@@ -8,12 +8,23 @@ Run the [root verification commands](../README.md#verification). The [refresh te
 
 ## Processes
 
-For a persistent test environment, use PostgreSQL 18.7. Apply [001](../database/001_catalog.sql), [002](../database/002_accounts.sql), [003](../database/003_refresh.sql), and [004](../database/004_verified_catalog.sql) once, in order, within one cluster. If the first two migrations are already present, start with 003. The setup role must be able to create roles and assume `catalog_migration`. Migration 004 replaces the public read view within one transaction. Take a separate backup before applying migrations.
+Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission to create roles and assume `catalog_migration`. Apply each migration once in numerical order in a single database. Resume at the first missing migration. Stop earlier service versions before upgrading. In particular, 005 removes application access to the previous direct sign-in function.
+
+| Migration | Change |
+| --- | --- |
+| [001](../database/001_catalog.sql), [002](../database/002_accounts.sql) | Cluster roles, catalog, accounts, and private collections |
+| [003](../database/003_refresh.sql), [004](../database/004_verified_catalog.sql) | Refresh jobs, evidence checks, and transactional replacement of the public view |
+| [005](../database/005_access.sql) | Local credentials, verification, throttling, authenticators, and sessions |
+| [006](../database/006_feed_validator.sql) | Keep the latest ETag even when a 200 response has the same body |
+| [007](../database/007_directories.sql) | Directory grants, leases, and private review records |
+| [008](../database/008_catalog_reads.sql) | Indexes and [targeted reads](../services/public-api/README.md#database-reads) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
 | Command | Database role | Operation |
 | --- | --- | --- |
+| `preview phone-path` or `preview opra` | None | Fetch one live public document and print its status, count, and digest |
+| `discover` | `catalog_ingestion` | Refresh approved directory candidates for private review |
 | `collect` | `catalog_ingestion` | Fetch a due source and queue its validated contents |
 | `publish` | `catalog_projection` | Check the source version and rights again, then update the projection |
 | `serve` | `catalog_reader` | Serve the read-only catalog on loopback |
@@ -31,6 +42,40 @@ dotnet worker/bin/Debug/net10.0/CatalogWorker.dll serve
 `collect --once` and `publish --once` process at most one job. They return `idle` if no job is available. The continuous worker waits one second when idle and five seconds after a database error. Stop a worker with Ctrl+C. Pending jobs survive a restart when the database persists.
 
 `serve` listens on `127.0.0.1:5080` by default. Set `CATALOG_PORT=0` to select a free port. The first output line gives the listening address. Point `CATALOG_PHOTOS` to the directory containing [reviewed originals](../services/ingestion/README.md#product-photos). Feed images require separate review. The public catalog API does not handle account sessions.
+
+## Directory Discovery
+
+After building the worker, run either preview from the repository root. Previews access the internet without a database. They print a count of source records. Two sources can contain the same model.
+
+```powershell
+dotnet worker/bin/Debug/net10.0/CatalogWorker.dll preview phone-path
+dotnet worker/bin/Debug/net10.0/CatalogWorker.dll preview opra
+```
+
+| Source | File and license | Maximum response |
+| --- | --- | --- |
+| `phone-path` | [The Phone Path](https://thephonepath.com/data/), [headphones.json](https://thephonepath.com/data/headphones.json), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 2 MiB |
+| `opra` | [OPRA](https://github.com/opra-project/OPRA), [database_v1.jsonl](https://raw.githubusercontent.com/opra-project/OPRA/main/dist/database_v1.jsonl), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | 24 MiB |
+
+Review current terms before granting read, storage, and commercial use. Keep attribution, modification notices, and any share-alike requirements with the source. The directory adapter extracts source IDs, brands, models, types, and optional evidence links. It discards EQ settings, images, prices, and raw bodies. These candidates never enter the public API through discovery.
+
+For an authorized temporary database only, use `catalog_rights` for the grant and review query. Choose a higher grant version for an existing source. Changing the version clears its candidates.
+
+```sql
+SELECT rights.change_grant('phone-path', 1, 224, now() + interval '1 hour');
+SELECT rights.change_grant('opra', 1, 224, now() + interval '1 hour');
+```
+
+Use the ingestion connection for these commands. Run the first command once per due source, or run the second continuously.
+
+```powershell
+dotnet worker/bin/Debug/net10.0/CatalogWorker.dll discover --once
+dotnet worker/bin/Debug/net10.0/CatalogWorker.dll discover
+```
+
+Check the result with `SELECT source, count(*) FROM ingestion.review GROUP BY source`. A successful import returns `imported`. The next refresh is due in 24 hours. An unchanged response renews confirmation. With no due source the worker returns `idle` or waits 60 seconds in continuous mode. Requests time out after 45 seconds. Leases expire after 90 seconds. Candidates disappear from review when rights expire or confirmation reaches 48 hours.
+
+The worker refuses empty input, over 20,000 items, duplicate IDs, more than a 20% drop in count, or any missing prior OPRA ID. Review legitimate removals before granting a new version. See [directory tests](../tests/postgres/DirectoryTests.cs).
 
 ## Source Approval
 
@@ -86,7 +131,7 @@ This [ItemList](https://schema.org/ItemList) profile expects a complete list in 
 ```
 
 - This example represents a shop. A manufacturer can omit `offers` when confirming the product only. The product URL domain must match the source domain. The connector does not open product URLs.
-- A GTIN is a string with 8, 12, 13, or 14 digits and a valid check digit. Short forms are padded to 14 digits. The check digit verifies the number format. Manufacturer code, brand, model, and form must also agree. Supported categories are `Over-Ear Headphones`, `In-Ear Headphones`, and `True Wireless Earbuds`. Other categories need review.
+- A GTIN is a string with 8, 12, 13, or 14 digits and a valid check digit. Short forms are padded to 14 digits. All supplied values in `gtin`, `gtin8`, `gtin12`, `gtin13`, and `gtin14` must agree after normalization. The check digit verifies the number format. Manufacturer code, brand, model, and form must also agree. Supported categories are `Over-Ear Headphones`, `In-Ear Headphones`, and `True Wireless Earbuds`. Other categories need review.
 - Empty, partial, duplicated, or invalid documents cannot replace the last snapshot. The same applies above 2 MiB or 2,000 products. A product omitted from a new list loses that source's current evidence. Register complete lists without mixed categories.
 - Corroboration requires a manufacturer and a second document with a different source root, domain, and normalized content digest. Changing titles or order is insufficient. Identical lists count as a single piece of evidence even if they come from independent sources. A conflict excludes the product from the public catalog. Personal collection records remain.
 
@@ -112,4 +157,4 @@ WHERE NOT EXISTS (SELECT FROM projection.verified v WHERE v.id = c.id) GROUP BY 
 
 ## Limits
 
-This connector gathers verified product identities and prices. Free text, forum comments, sound descriptions, measurements, and images require separate usage rights and verification. Each query currently reads the full catalog projection as one JSON document. Large catalogs, high traffic, and uninterrupted production operation have no measured target. Before public deployment, test load, restoration, and network egress controls separately.
+Free text, forum comments, sound descriptions, measurements, and images require separate usage rights and verification. List and search reads still scale with the eligible catalog size. Large catalogs, high traffic, and uninterrupted production operation have no measured target. Before public deployment, test load, restoration, and network egress controls separately.

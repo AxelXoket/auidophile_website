@@ -6,6 +6,10 @@ The source model code, listing type, and variant ID remain separate. The feed in
 
 The [feed checks](tests/FeedChecks.cs) cover sequence, timestamps, and repeatability. See [Verification](../../README.md#verification).
 
+## Live Inputs
+
+[DiscoverySources](DiscoverySources.cs) extracts private review candidates from two fixed directory feeds. See [directory discovery](../../worker/README.md#directory-discovery) for permissions, limits, and commands. [ProductFeed](ProductFeed.cs) separately validates approved [product lists](../../worker/README.md#supported-product-list). A directory record cannot substitute for manufacturer evidence or a seller quote.
+
 ## Product Photos
 
 The [approval record](approved-photos.json) ties the exact product variant to the file digest, pixel dimensions, license, and source URLs. Before adding a photo, verify the product, the original capture, any personal information in the image, and the terms for commercial use. Reject accessories, nearby models, illustrations, and upscaled images. The long edge must be at least 1920 pixels and the short edge at least 1080 pixels. Portrait and square images must meet both limits.
