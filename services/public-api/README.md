@@ -11,8 +11,14 @@ Shared caching is disabled for all responses. Price history is not used to trigg
 
 Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo. Direct photo requests still check the current grant, model, and file digest. Missing or withdrawn content returns 404. An unavailable catalog view returns 503.
 
+## Paging and Filters
+
+Use `limit` from 1 to 50 on product and search pages. The default is 24. Pass the returned `nextCursor` as `after` with the same query until the server returns null. A changed request returns 422. An expired page, an unknown position or a changed publication or rights version returns 409. Start again from page one on 409.
+
+Repeated values of `brand`, `form`, `driver` or `enclosure` are alternatives. Combine different filters to narrow the results. `maxWeight` uses grams. Field filters require independent evidence and search permission. `maxTotal` requires a confirmed, in-stock offer with all delivered costs in the requested currency. `inStock=true` requires positive stock. `sort=price-asc` places unknown totals last. Filter options come from the entire matching set.
+
 ## Database Reads
 
 [read_model.detail](../../database/010_evidence.sql) adds approved fields to the same snapshot for detail, measurements and comparisons. Each field includes the hardware revision, units, sources, license versions and dates. A curve preserves zero values. Missing evidence yields an empty array. Only overlay curves of the same kind when neither lists the other variant in `incompatibleWith`. Check [measurement limits](tests/EvidenceChecks.cs) before rendering a comparison.
 
-The HTTP service calls [read_model.slice](../../database/008_catalog_reads.sql) with the requested variant IDs and offer destination. A single statement reads the publication version, active grants, and matching data. Only the price history endpoint requests historical samples. Detail and comparison requests limit the variant IDs. List, filter, and search still load the eligible variants before filtering in the service. They have no server-side pagination. The full catalog view remains available for snapshot checks.
+The HTTP service uses [read_model.browse](../../database/011_browse.sql) to select a page or filter options. PostgreSQL computes search keys on publication. Trigrams narrow the possible spellings before a single edit is checked. The order ends with the unique variant ID. [read_model.slice](../../database/008_catalog_reads.sql) reads selected variants and destination-specific offers at the same statement timestamp. Only price history requests include historical samples. The full catalog view remains available for snapshot checks.

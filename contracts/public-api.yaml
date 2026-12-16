@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Headphone catalog
-  version: 1.2.0
+  version: 1.3.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -16,6 +16,13 @@ paths:
         - $ref: '#/components/parameters/currency'
         - $ref: '#/components/parameters/brand'
         - $ref: '#/components/parameters/form'
+        - $ref: '#/components/parameters/driver'
+        - $ref: '#/components/parameters/enclosure'
+        - $ref: '#/components/parameters/maxWeight'
+        - $ref: '#/components/parameters/maxTotal'
+        - $ref: '#/components/parameters/inStock'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/after'
         - $ref: '#/components/parameters/sort'
       responses:
         '200':
@@ -89,6 +96,13 @@ paths:
         - $ref: '#/components/parameters/q'
         - $ref: '#/components/parameters/brand'
         - $ref: '#/components/parameters/form'
+        - $ref: '#/components/parameters/driver'
+        - $ref: '#/components/parameters/enclosure'
+        - $ref: '#/components/parameters/maxWeight'
+        - $ref: '#/components/parameters/maxTotal'
+        - $ref: '#/components/parameters/inStock'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/after'
         - $ref: '#/components/parameters/sort'
       responses:
         '200':
@@ -105,6 +119,11 @@ paths:
         - $ref: '#/components/parameters/currency'
         - $ref: '#/components/parameters/brand'
         - $ref: '#/components/parameters/form'
+        - $ref: '#/components/parameters/driver'
+        - $ref: '#/components/parameters/enclosure'
+        - $ref: '#/components/parameters/maxWeight'
+        - $ref: '#/components/parameters/maxTotal'
+        - $ref: '#/components/parameters/inStock'
         - $ref: '#/components/parameters/sort'
       responses:
         '200':
@@ -171,6 +190,47 @@ components:
       in: query
       required: true
       schema: { type: string, minLength: 1, maxLength: 100 }
+    limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50, default: 24 }
+    after:
+      name: after
+      in: query
+      description: Opaque nextCursor from the same query. Restart from the first page on 409.
+      schema: { type: string, minLength: 1, maxLength: 1024 }
+    driver:
+      name: driver
+      in: query
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 16
+        items: { type: string, minLength: 1, maxLength: 100 }
+    enclosure:
+      name: enclosure
+      in: query
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 16
+        items: { type: string, minLength: 1, maxLength: 100 }
+    maxWeight:
+      name: maxWeight
+      in: query
+      description: Maximum verified weight in grams.
+      schema: { type: number, exclusiveMinimum: 0, maximum: 1000000000 }
+    maxTotal:
+      name: maxTotal
+      in: query
+      description: Maximum known delivered price in the requested currency for an available offer.
+      schema: { type: number, exclusiveMinimum: 0, maximum: 1000000000 }
+    inStock:
+      name: inStock
+      in: query
+      schema: { type: boolean, default: false }
     sort:
       name: sort
       in: query
@@ -195,7 +255,7 @@ components:
         items: { type: string, minLength: 1, maxLength: 100 }
   responses:
     Problem:
-      description: Invalid input or missing resource. Status codes include 400, 404, 413, 415 and 422.
+      description: Invalid input, missing resource, stale page or unavailable data. Status codes include 400, 404, 409, 413, 415, 422 and 503.
       content:
         application/problem+json:
           schema:
@@ -263,6 +323,7 @@ components:
         publicationVersion: { type: integer, minimum: 0 }
         rightsVersion: { type: integer, minimum: 0 }
         asOf: { type: string, format: date-time }
+        nextCursor: { type: [string, 'null'], description: Null on the final page and unpaged responses. }
         context:
           type: object
           required: [lang, market, shipTo, currency]

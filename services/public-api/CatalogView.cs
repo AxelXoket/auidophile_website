@@ -8,12 +8,16 @@ public sealed record Offer(string Source, long GrantVersion, DateTimeOffset Expi
 public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTimeOffset now, bool search = false,
     IReadOnlyDictionary<string, ProductPhoto>? photos = null)
 {
-    private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(30);
+    internal static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(30);
     private ILookup<string, Listing>? byVariant;
+    private readonly Destination requested = new(context.Market, context.ShipTo, context.Currency);
+
+    internal bool Applies(Listing item) => item.Quote.Destination == requested &&
+        snapshot.Grants.TryGetValue(item.Source, out var grant) &&
+        grant.Allows(item.GrantVersion, search ? Usage.Search | Usage.Display : Usage.Display, now);
 
     public IEnumerable<Offer> Offers(string id, bool history = false)
     {
-        var requested = new Destination(context.Market, context.ShipTo, context.Currency);
         var required = Usage.Display;
         if (history) required |= Usage.History;
         if (search) required |= Usage.Search;
@@ -37,9 +41,10 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
         }
     }
 
-    public PublishedField[] Fields(Variant variant, Variant[]? comparison = null)
+    public PublishedField[] Fields(Variant variant, Variant[]? comparison = null, bool forFilter = false)
     {
-        var selected = snapshot.Fields.Where(f => f.Value.Valid() && f.Proofs is { Length: > 0 } &&
+        var selected = snapshot.Fields.Where(f => (!forFilter || f.Searchable) &&
+            f.Value.Valid() && f.Proofs is { Length: > 0 } &&
             f.Proofs.All(proof => proof.ObservedAt <= now && now < proof.ExpiresAt)).ToLookup(f => f.Variant);
         ComparisonLimit[] Limits(FieldValue value)
         {

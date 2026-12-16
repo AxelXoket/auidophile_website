@@ -60,7 +60,7 @@ public sealed record FieldValue(string Revision, string Kind, string Unit, decim
     private bool Series(string unit) => Unit == unit && Number == null && Label == null && Curve?.Valid(Kind) == true;
 }
 
-public sealed record VerifiedField(Variant Variant, FieldValue Value, SourceProof[] Proofs);
+public sealed record VerifiedField(Variant Variant, FieldValue Value, SourceProof[] Proofs, bool Searchable = false);
 public sealed record FieldEvent(Variant Variant, long HardwareVersion, FieldValue Value, string Source,
     long SourceVersion, long FieldVersion, long Sequence, string Url, string Digest, DateTimeOffset ObservedAt);
 public sealed record ComparisonLimit(string VariantId, string Reason);

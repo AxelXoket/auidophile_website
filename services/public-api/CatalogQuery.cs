@@ -9,13 +9,15 @@ public sealed record CatalogQuery(string Lang, string Market, string ShipTo, str
     {
         foreach (var (key, values) in query)
         {
-            bool filter = browse && key is "brand" or "form";
+            bool filter = browse && key is "brand" or "form" or "driver" or "enclosure";
             if (!(key is "lang" or "market" or "shipTo" or "currency" ||
-                filter || browse && key == "sort" || search && key == "q"))
+                filter || browse && key is "sort" or "limit" or "after" or "maxTotal" or "maxWeight" or "inStock"
+                || search && key == "q"))
                 throw new BadHttpRequestException("Unknown parameter.");
             if (!filter && values.Count != 1)
                 throw new BadHttpRequestException("Duplicate parameter.");
-            if (values.Count > 16 || values.Any(v => string.IsNullOrWhiteSpace(v) || v.Length > 100))
+            if (values.Count > 16 || values.Any(v => string.IsNullOrWhiteSpace(v) ||
+                    v.Length > (key == "after" ? 1024 : 100) || v.Any(char.IsControl)))
                 throw Invalid();
         }
 
@@ -37,19 +39,27 @@ public sealed record CatalogQuery(string Lang, string Market, string ShipTo, str
     private static BadHttpRequestException Invalid() => new("Invalid parameter.", 422);
 
     public static string Normalize(string text) =>
-        new(text.Replace('ı', 'i').Replace('İ', 'i').ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        new(text.Normalize().Replace('ı', 'i').Replace('İ', 'i').ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
-    public static IEnumerable<Variant> Select(IEnumerable<Variant> variants, IQueryCollection query)
+    public static string SearchTerm(string query) =>
+        Normalize(query).Replace("he1k", "he1000", StringComparison.Ordinal);
+
+    public static IEnumerable<Variant> Select(IEnumerable<Variant> variants, BrowseRequest request)
     {
-        var term = Normalize(query["q"].ToString()).Replace("he1k", "he1000", StringComparison.Ordinal);
-        bool Matches(string key, string value) => !query.ContainsKey(key) ||
-            query[key].Any(x => string.Equals(x?.Trim(), value, StringComparison.OrdinalIgnoreCase));
-
-        var filtered = variants.Where(v => Matches("brand", v.Brand) && Matches("form", v.Form));
+        var term = request.Term;
+        static bool Matches(string[] values, string value) =>
+            values.Length == 0 || values.Contains(value, StringComparer.OrdinalIgnoreCase);
+        var filtered = variants.Where(v => Matches(request.Brands, v.Brand) && Matches(request.Forms, v.Form));
         if (term.Length == 0) return filtered;
-        var exact = filtered.Where(v => Normalize(v.Brand + v.Model).Contains(term, StringComparison.Ordinal)).ToArray();
+        var digits = term.Where(char.IsDigit).ToArray();
+        if (digits.Length != 0)
+            filtered = filtered.Where(v => v.Model.Where(char.IsDigit).SequenceEqual(digits) || Normalize(v.Id) == term);
+        var exact = filtered.Where(v => Normalize(v.Brand + v.Model).Contains(term, StringComparison.Ordinal)
+            || Normalize(v.Id) == term || Normalize(v.Form) == term || (v.Form,term) is
+            ("wireless-in-ear", "kablosuz" or "kablosuzkulakiçi" or "wireless") or
+            ("in-ear", "kulakiçi") or ("over-ear", "kulakçevreleyen")).ToArray();
         if (exact.Length > 0 || term.Length < 5) return exact;
-        return filtered.Where(v => OneLetterOff(term, Normalize(v.Model)) ||
+        return filtered.Where(v => OneLetterOff(term, Normalize(v.Brand)) || OneLetterOff(term, Normalize(v.Model)) ||
             OneLetterOff(term, Normalize(v.Brand + v.Model)));
     }
 
@@ -62,6 +72,8 @@ public sealed record CatalogQuery(string Lang, string Market, string ShipTo, str
         while (i < a.Length && a[i] == b[i]) i++;
         if (i == b.Length || !char.IsLetter(b[i])) return false;
         if (a.Length < b.Length) return a.AsSpan(i).SequenceEqual(b.AsSpan(i + 1));
-        return char.IsLetter(a[i]) && a.AsSpan(i + 1).SequenceEqual(b.AsSpan(i + 1));
+        return char.IsLetter(a[i]) && (a.AsSpan(i + 1).SequenceEqual(b.AsSpan(i + 1)) ||
+            i + 1 < a.Length && a[i] == b[i + 1] && b[i] == a[i + 1] &&
+            a.AsSpan(i + 2).SequenceEqual(b.AsSpan(i + 2)));
     }
 }

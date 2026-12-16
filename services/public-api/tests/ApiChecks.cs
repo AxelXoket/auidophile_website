@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Catalog.Contracts;
 using Catalog.PublicApi;
+using Microsoft.AspNetCore.WebUtilities;
 using static Check;
 
 public static class ApiChecks
@@ -114,13 +115,85 @@ public static class ApiChecks
         });
         await Case("search_models", async () =>
         {
-            foreach (var query in new[] { "HE-1000+Stealth", "he1000+stelth", "HE1K+Stealth" })
+            foreach (var query in new[] { "HE-1000+Stealth", "he1000+stelth", "HE1K+Stealth", "HE1000+Steatlh" })
             {
                 var result = (await Request("search" + Query + "&q=" + query)).AsArray().Single()!;
                 That((string)result["variant"]!["id"]! == "he1000-stealth");
             }
             That((await Request("search" + Query + "&q=HE1001se")).AsArray().Count == 0);
             That((await Request("search" + Query + "&q=HE1000se")).AsArray().Count == 1);
+            That((await Request("search" + Query + "&q=HE100")).AsArray().Count == 0);
+            foreach (var brand in new[] { "hiifman", "hifimn", "hi%CC%87fiman" })
+                That((await Request("search" + Query + "&q=" + brand)).AsArray().Count == 3);
+            That((await Request("search" + Query + "&q=kablosuz")).AsArray().Count == 1);
+        });
+        await Case("localized_form_search", async () =>
+        {
+            foreach (var query in new[] { "wireless-in-ear", "Kablosuz+kulak+içi" })
+                That((string)(await Request("search" + Query + "&q=" + query)).AsArray().Single()!["variant"]!["id"]! == "airpods-pro-3");
+        });
+        await Case("cursor_destination", () =>
+        {
+            var original = source.Read(clock.Now);
+            var context = new CatalogQuery("tr", "DE", "FR", "EUR");
+            BrowseRequest page = new("tr", "", "", [], [], [], [], null, null, false, true, 2, false, null);
+            var quotes = original.Listings.Where(x => x.Quote.VariantId == "ananda-stealth");
+            var both = original with { Listings = [.. quotes.Select(x => x with
+                { Quote = x.Quote with { ObservedAt = clock.Now.AddMinutes(x.Quote.Destination.ShipTo == "TR" ? -29 : -28) } })] };
+            var window = page.Select(both, new(both, context, clock.Now), clock.Now);
+            That(window.More && window.Until == clock.Now.AddMinutes(2));
+            return Task.CompletedTask;
+        });
+        await Case("cursor_validation", async () =>
+        {
+            using var page = await client.GetAsync("products" + Query + "&limit=1");
+            var token = (string)JsonNode.Parse(await page.Content.ReadAsStringAsync())!["nextCursor"]!;
+            var cursor = JsonNode.Parse(WebEncoders.Base64UrlDecode(token))!;
+            cursor["Id"] = "bad\0id";
+            await Request("products" + Query + "&limit=1&after=" +
+                WebEncoders.Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(cursor)), 422);
+        });
+        await Case("catalog_pages", async () =>
+        {
+            async Task<JsonNode> Page(string query)
+            {
+                using var response = await client.GetAsync("products" + query);
+                response.EnsureSuccessStatusCode();
+                return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            }
+            foreach (var sort in new[] { "name", "price-asc" })
+            {
+                string path = Query + "&sort=" + sort;
+                var expected = (await Request("products" + path)).AsArray();
+                var actual = new List<string>();
+                string? next = null;
+                do
+                {
+                    var page = await Page(path + "&limit=2" + (next == null ? "" : "&after=" + next));
+                    var rows = page["data"]!.AsArray();
+                    That(rows.Count is 1 or 2);
+                    actual.AddRange(rows.Select(r => (string)r!["variant"]!["id"]!));
+                    That(actual.Count <= expected.Count);
+                    next = (string?)page["nextCursor"];
+                } while (next != null);
+                That(actual.Count == 5 && actual.Distinct().Count() == 5);
+                That(actual.SequenceEqual(expected.Select(p => (string)p!["variant"]!["id"]!)));
+            }
+            var first = await Page(Query + "&limit=1");
+            string continuation = Query + "&limit=1&after=" + (string)first["nextCursor"]!;
+            foreach (var (before, after) in new[] { ("shipTo=FR","shipTo=TR"), ("market=DE","market=US"),
+                ("currency=EUR","currency=USD"), ("lang=tr","lang=en"), ("limit=1","limit=2") })
+                await Request("products" + continuation.Replace(before, after), 422);
+            await Request("products" + continuation + "&brand=apple", 422);
+            foreach (var wrong in new[] { "limit=0", "limit=51", "limit=2&limit=3", "inStock=yes",
+                "maxWeight=-1", "maxTotal=2.5.6", "after=AAAA" })
+                await Request("products" + Query + "&" + wrong, wrong.Contains('&') ? 400 : 422);
+            That((decimal)(await Request("products" + Query + "&maxTotal=514")).AsArray().Single()!["lowestTotal"]! == 135);
+            That((await Request("products" + Query + "&maxTotal=515")).AsArray()
+                .Any(x => (decimal?)x!["lowestTotal"] == 515));
+            clock.Now = clock.Now.AddMinutes(5);
+            await Request("products" + continuation, 409);
+            clock.Now = clock.Now.AddMinutes(-5);
         });
         await Case("validation", async () =>
         {
@@ -162,8 +235,11 @@ public static class ApiChecks
         });
         await Case("withdrawal", async () =>
         {
+            var page = JsonNode.Parse(await client.GetStringAsync("products" + Query + "&limit=2"))!;
+            var cursor = (string)page["nextCursor"]!;
             That((await Request(Offers + Query)).AsArray().Count == 1);
             source.SetGrant("demo", new(2, Usage.None, clock.Now.AddDays(1)));
+            await Request("products" + Query + "&limit=2&after=" + cursor, 409);
             That((await Request(Offers + Query)).AsArray().Count == 0);
             That((await Request(History + Query)).AsArray().Count == 0);
             That((await Request(Detail + Query))["lowestTotal"] == null);

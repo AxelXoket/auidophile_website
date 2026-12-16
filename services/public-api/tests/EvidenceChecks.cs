@@ -13,6 +13,22 @@ public static class EvidenceChecks
             "left", "raw", 0.1m, [new(20, 0), new(100, -1)]);
         var value = new FieldValue("v1", "frequency-response", "dB", Curve: protocol);
         var proof = new SourceProof("lab", "https://lab.invalid/a", 1, 1, "1", new string('a', 64), now, now.AddHours(1));
+        await Case("field_search_access", () =>
+        {
+            var context = new CatalogQuery("en", "DE", "FR", "EUR");
+            BrowseRequest request = new("en", "", "", [], [], [], [], 125, null, false, false, 10, false, null);
+            var weight = new FieldValue("v1", "weight", "g", 125);
+            var field = new VerifiedField(target, weight, [proof]);
+            var snapshot = seed with { Fields = [field] };
+            var view = new CatalogView(snapshot, context, now);
+            That(view.Fields(target).Single().Value == weight);
+            That(request.Select(snapshot, view, now).Ids.Length == 0);
+            snapshot = seed with { Fields = [field with { Searchable = true }] };
+            That(request.Select(snapshot, new(snapshot, context, now), now).Ids.Single() == target.Id);
+            var later = now.AddHours(1);
+            That(request.Select(snapshot, new(snapshot, context, later), later).Ids.Length == 0);
+            return Task.CompletedTask;
+        });
         await Case("physical_units", () =>
         {
             That(value.Valid() && !value.Curve!.Valid("distortion"));

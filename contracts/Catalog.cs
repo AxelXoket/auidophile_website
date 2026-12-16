@@ -32,4 +32,8 @@ public sealed record Snapshot(long PublicationVersion, long RightsVersion,
     ImmutableArray<Listing> Listings, ImmutableArray<Listing> History)
 {
     public ImmutableArray<VerifiedField> Fields { get; init; } = [];
+    public CatalogWindow? Window { get; init; }
 }
+
+public sealed record CatalogWindow(string[] Ids, bool More, DateTimeOffset Until, string[] Brands, string[] Forms,
+    bool Missing = false);

@@ -7,7 +7,7 @@ Audiophile verifies headphone listings against manufacturer and independent sour
 
 ## Features
 
-- Browse and search verified variants. Filter by form and compare up to five products.
+- [Browse and search](services/public-api/README.md#paging-and-filters) verified variants by form, driver, enclosure, weight, stock and delivered price. Compare specifications and compatible measurements for up to five products.
 - [Preview two live directories](worker/README.md#directory-discovery) or refresh a private review list. Directory matches alone cannot publish products or prices.
 - Sign in with Google or verify an email address and sign in with a username or email and password. Add an authenticator app and generate one-time recovery codes.
 - Read offers by seller market, shipping destination, and currency. Offers disappear from current results when they expire.

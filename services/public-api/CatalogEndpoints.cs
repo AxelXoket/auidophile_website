@@ -54,34 +54,32 @@ public static class CatalogEndpoints
         {
             bool browse = route is "products" or "search" or "filters";
             var context = CatalogQuery.Parse(request.Query, browse, route == "search");
+            var page = browse ? BrowseRequest.Parse(context, request.Query, route == "filters") : null;
             string[]? ids = route == "comparisons" ? await ReadIds(request) : null;
             var selection = browse ? null : ids ?? [(string)request.RouteValues["id"]!];
             var query = new CatalogRead(selection,
-                route is "filters" or "products/{id}/measurements" ? null :
+                route is "products/{id}/measurements" ? null :
                     new Destination(context.Market, context.ShipTo, context.Currency),
                 route == "products/{id}/price-history",
-                route is "products/{id}" or "products/{id}/measurements" or "comparisons");
+                route is "products/{id}" or "products/{id}/measurements" or "comparisons", page);
             var snapshot = await read(query, request.HttpContext.RequestAborted);
             var now = clock.GetUtcNow();
             var view = new CatalogView(snapshot, context, now, route == "search", photos);
-            IResult Ok(object data) => Results.Ok(new
+            IResult Ok(object data, string? nextCursor = null) => Results.Ok(new
             {
-                synthetic, context, snapshot.PublicationVersion, snapshot.RightsVersion, asOf = now, data
+                synthetic, context, snapshot.PublicationVersion, snapshot.RightsVersion, asOf = now, data, nextCursor
             });
 
-            if (browse)
+            if (page != null)
             {
-                var matches = CatalogQuery.Select(snapshot.Variants, request.Query);
-                if (route == "filters")
-                    return Ok(new
-                    {
-                        brands = matches.Select(v => v.Brand).Distinct().Order(StringComparer.Ordinal),
-                        forms = matches.Select(v => v.Form).Distinct().Order(StringComparer.Ordinal)
-                    });
-                var products = matches.Select(view.Product);
-                return Ok(products.OrderBy(p => request.Query["sort"] == "price-asc"
-                        ? p.LowestTotal ?? decimal.MaxValue : 0)
-                    .ThenBy(p => p.Variant.Model, StringComparer.Ordinal).ThenBy(p => p.Variant.Id, StringComparer.Ordinal));
+                if (page.After is { } anchor && (anchor.Publication != snapshot.PublicationVersion ||
+                    anchor.Rights != snapshot.RightsVersion || anchor.Until <= now))
+                    return Results.Problem(statusCode: 409);
+                var window = snapshot.Window ?? page.Select(snapshot, view, now);
+                if (window.Missing || window.Until <= now) return Results.Problem(statusCode: 409);
+                if (page.Facets) return Ok(new { window.Brands, window.Forms });
+                var index = snapshot.Variants.ToDictionary(v => v.Id);
+                return Ok(window.Ids.Select(id => view.Product(index[id])), page.Next(context, snapshot, window));
             }
 
             var variants = snapshot.Variants.ToDictionary(v => v.Id);
