@@ -6,9 +6,10 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 | --- | --- | --- | --- |
 | Public catalog and temporary comparisons | Available | Available | Available |
 | Add, list, and remove items in a personal collection | 401 | Available | Available |
-| Chat, research, research stream, and price tracking | 401 | 403 | 503 |
+| Chat and research jobs, reports and status events | 401 | 403 | [Requires a processing policy](../intelligence/README.md) |
+| Price tracking | 401 | 403 | 503 |
 
-A 503 response means processing is unavailable. The service starts no payment, research job, or notification. It checks Premium access against the database on every operation. Saved headphones remain in the collection when membership expires.
+The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
 
 ## Local Verification
 

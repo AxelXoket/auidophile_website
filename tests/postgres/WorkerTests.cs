@@ -17,7 +17,9 @@ public sealed partial class CatalogTests
         {
             var output = new DirectoryInfo(AppContext.BaseDirectory);
             var root = output.Parent!.Parent!.Parent!.Parent!.Parent!;
-            var worker = Path.Combine(root.FullName, "worker", "bin", output.Parent.Name, output.Name, "CatalogWorker.dll");
+            var worker = mode == "local"
+                ? Path.Combine(root.FullName, "services", "intelligence", "bin", output.Parent.Name, output.Name, "Intelligence.dll")
+                : Path.Combine(root.FullName, "worker", "bin", output.Parent.Name, output.Name, "CatalogWorker.dll");
             var host = Environment.GetEnvironmentVariable("DOTNET_ROOT");
             var info = new ProcessStartInfo
             {
@@ -31,7 +33,7 @@ public sealed partial class CatalogTests
             foreach (var key in new[] { "PATH", "SystemRoot", "TEMP", "TMP", "DOTNET_ROOT", "DOTNET_CLI_HOME" })
                 info.Environment[key] = Environment.GetEnvironmentVariable(key);
             info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
-            info.Environment["CATALOG_DATABASE"] = database;
+            info.Environment[mode == "local" ? "RESEARCH_DATABASE" : "CATALOG_DATABASE"] = database;
             info.Environment["CATALOG_PORT"] = "0";
             foreach (var key in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "PIP_INDEX_URL", "npm_config_registry" })
                 info.Environment[key] = "http://127.0.0.1:1";

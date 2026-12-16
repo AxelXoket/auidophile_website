@@ -3,5 +3,6 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../../contracts/Catalog.Contracts.csproj" />
   </ItemGroup>
 </Project>

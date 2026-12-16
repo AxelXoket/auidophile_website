@@ -18,6 +18,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [006](../database/006_feed_validator.sql) | Keep the latest ETag even when a 200 response has the same body |
 | [007](../database/007_directories.sql) | Directory grants, leases, and private review records |
 | [008](../database/008_catalog_reads.sql) | Indexes and [targeted reads](../services/public-api/README.md#database-reads) |
+| [009](../database/009_research.sql) | [Premium jobs](../services/intelligence/README.md), event history, and cost reservations |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 

@@ -32,13 +32,8 @@ internal static class AccountEndpoints
         closing.MapDelete("/me", (HttpContext http, AccountSession session) => Close(http, session, true));
 
         var premium = Protected(premiumOnly: true);
-        static IResult Unavailable() => Results.Problem(statusCode: 503);
-        premium.MapPost("/assistant/messages", Unavailable);
-        premium.MapPost("/research", Unavailable);
-        premium.MapGet("/research/{id}", Unavailable);
-        premium.MapGet("/research/{id}/events", Unavailable);
-        premium.MapDelete("/research/{id}", Unavailable);
-        premium.MapPost("/watchlist", Unavailable);
+        ResearchEndpoints.Map(premium);
+        premium.MapPost("/watchlist", () => Results.Problem(statusCode: 503));
     }
 
     private static async Task<IResult> List(AccountSession session, CancellationToken cancel)

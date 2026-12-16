@@ -12,7 +12,7 @@ Audiophile verifies headphone listings against manufacturer and independent sour
 - Sign in with Google or verify an email address and sign in with a username or email and password. Add an authenticator app and generate one-time recovery codes.
 - Read offers by seller market, shipping destination, and currency. Offers disappear from current results when they expire.
 - Show reviewed original photos with their source and license. See [Product Photos](services/ingestion/README.md#product-photos).
-- Save a persistent personal collection after signing in. Free accounts can save headphones. Chat and deep research are Premium features with no processing provider connected yet.
+- Save a personal collection with a free or Premium account. Premium members can submit chat and research jobs when processing is enabled. The [local worker](services/intelligence/README.md) uses catalog data only.
 
 ## Architecture
 
@@ -20,6 +20,7 @@ Audiophile verifies headphone listings against manufacturer and independent sour
 Approved product lists -> Collection and validation -> PostgreSQL publication -> Public catalog API
 Headphone directories -> Private review list
                                              Separate account service -> Personal collections
+                                                   Premium requests -> Job queue -> Research worker
 ```
 
 The [catalog worker](worker/README.md) runs separate discovery, collection, publication, and read processes. Publication checks source rights and product evidence before updating the catalog. The [account service](services/accounts/README.md) reads published variant IDs and controls access to private collections.
@@ -65,6 +66,7 @@ C# and .NET 10, ASP.NET Core, and PostgreSQL 18.7. The public and account APIs h
 | [publication](services/publication/README.md) | Variant, price, sequence, and source-rights checks |
 | [public-api](services/public-api/README.md) | Catalog, offers, and comparisons |
 | [accounts](services/accounts/README.md) | Sessions, personal collections, and membership access |
+| [intelligence](services/intelligence/README.md) | Research jobs, status events, reservations, and settlement |
 | [worker](worker/README.md) | Discovery, collection, publication, and public API processes |
 | [tests](tests/Program.cs) | Service behavior checks and integration tests |
 

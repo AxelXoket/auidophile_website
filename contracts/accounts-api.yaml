@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.1.0
+  version: 1.2.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -273,52 +273,103 @@ paths:
   /api/v1/assistant/messages:
     post:
       operationId: sendMessage
-      description: Premium only. Processing is not connected. No work or charges are created.
+      description: Premium only. Retry the same submission with the same key and body. Processing requires an enabled policy.
       parameters:
         - { $ref: '#/components/parameters/Csrf' }
+        - { in: header, name: Idempotency-Key, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Question' }
       responses:
+        '202': { $ref: '#/components/responses/Job' }
+        '200': { $ref: '#/components/responses/Job' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '409': { description: Key already bound to another request for this operation. }
+        '415': { description: Send JSON. }
+        '422': { description: Invalid key, unknown variant or invalid request. }
+        '429':
+          description: Daily budget, monthly budget or concurrency limit reached.
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
   /api/v1/research:
     post:
       operationId: startResearch
-      description: Premium only. Processing is not connected. No work or charges are created.
+      description: Premium only. Retry the same submission with the same key and body. Processing requires an enabled policy.
       parameters:
         - { $ref: '#/components/parameters/Csrf' }
+        - { in: header, name: Idempotency-Key, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Question' }
       responses:
+        '202': { $ref: '#/components/responses/Job' }
+        '200': { $ref: '#/components/responses/Job' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '409': { description: Key already bound to another request for this operation. }
+        '415': { description: Send JSON. }
+        '422': { description: Invalid key, unknown variant or invalid request. }
+        '429':
+          description: Daily budget, monthly budget or concurrency limit reached.
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
   /api/v1/research/{id}:
     parameters:
-      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
     get:
       operationId: readResearch
-      description: Premium only. Processing is not connected. No work or charges are created.
+      description: Premium only. Retrieve status for either operation. A withdrawn or outdated report is hidden.
       responses:
+        '200':
+          description: Job and accounting status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobStatus' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '404': { description: Job not found in this account. }
     delete:
       operationId: cancelResearch
-      description: Premium only. Processing is not connected. No work or charges are created.
+      description: Premium only. Cancellation cannot undo a charge already incurred.
       parameters:
         - { $ref: '#/components/parameters/Csrf' }
       responses:
+        '204': { description: Cancelled or already terminal. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '404': { description: Job not found in this account. }
   /api/v1/research/{id}/events:
     parameters:
-      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
     get:
       operationId: researchEvents
-      description: Premium only. Processing is not connected. No work or charges are created.
+      description: Premium status stream. Reconnect with the last complete event ID after disconnection. Stop at a terminal event.
+      parameters:
+        - in: header
+          name: Last-Event-ID
+          description: Lowercase job UUID, colon and a positive sequence.
+          schema: { type: string }
       responses:
+        '200':
+          description: Each status event has a JobEvent JSON data field. No report is included.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '204': { description: Terminal event already delivered. }
+        '410': { description: Invalid, missing or future event cursor. Read the current snapshot. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '404': { description: Job not found in this account. }
   /api/v1/watchlist:
     post:
       operationId: addPriceAlert
@@ -340,6 +391,13 @@ components:
       required: true
       schema: { type: string, minLength: 1 }
   responses:
+    Job:
+      description: New job (202) or a replay of the same request (200).
+      headers:
+        Location: { schema: { type: string, format: uri-reference } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobReceipt' }
     Limited: { description: Too many requests. Wait before retrying. }
     Challenge:
       description: Invalid CSRF or a required managed CAPTCHA. Use the siteKey and action when code is captcha_required.
@@ -356,6 +414,87 @@ components:
     Forbidden: { description: Missing Premium access or invalid anti-forgery token. }
     Unavailable: { description: Operation unavailable. }
   schemas:
+    Question:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 2000, pattern: '\S' }
+        lang: { enum: [en, tr], default: en }
+        variantIds:
+          type: [array, 'null']
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        destination:
+          type: [object, 'null']
+          required: [market, shipTo, currency]
+          properties:
+            market: { type: string, pattern: '^[A-Z]{2}$' }
+            shipTo: { type: string, pattern: '^[A-Z]{2}$' }
+            currency: { type: string, pattern: '^[A-Z]{3}$' }
+        maximum: { type: [number, 'null'], exclusiveMinimum: 0, maximum: 100000000 }
+      if:
+        required: [maximum]
+        properties: { maximum: { type: number } }
+      then:
+        required: [destination]
+        properties: { destination: { type: object } }
+    JobReceipt:
+      type: object
+      required: [id, operation]
+      properties:
+        id: { type: string, format: uuid }
+        operation: { enum: [assistant, research] }
+    JobStatus:
+      allOf:
+        - { $ref: '#/components/schemas/JobReceipt' }
+        - type: object
+          required: [state, sequence, cost, report, events]
+          properties:
+            state: { enum: [Queued, Running, Completed, Failed, Interrupted, Cancelled] }
+            sequence: { type: integer, minimum: 3 }
+            cost:
+              type: object
+              required: [state, ceilingMicros, spentMicros]
+              properties:
+                state: { enum: [Reserved, Settled, Released, PartiallySettled, ReconciliationRequired] }
+                ceilingMicros: { type: integer, minimum: 1 }
+                spentMicros: { type: [integer, 'null'], minimum: 0 }
+            events: { type: 'null' }
+            report:
+              type: [object, 'null']
+              required: [lang, choices, gaps]
+              properties:
+                lang: { enum: [en, tr] }
+                choices:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    required: [variantId, reason]
+                    properties:
+                      variantId: { type: string }
+                      reason: { enum: [catalog, reference, wireless] }
+                gaps:
+                  type: array
+                  maxItems: 12
+                  items: { enum: [price, measurement, evidence, availability, preferences] }
+    JobEvent:
+      type: object
+      additionalProperties: false
+      required: [id, eventId, sequence, type, time, data]
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string }
+        sequence: { type: integer, minimum: 1 }
+        type: { const: status }
+        time: { type: string, format: date-time }
+        data:
+          type: object
+          required: [state]
+          properties:
+            state: { enum: [Created, Authorized, Queued, Running, Completed, Failed, Interrupted, Cancelled] }
     Membership:
       type: object
       additionalProperties: false

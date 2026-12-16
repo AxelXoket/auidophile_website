@@ -356,6 +356,7 @@
       "accounts": {
         "type": "Project",
         "dependencies": {
+          "Catalog.Contracts": "[1.0.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.16, )",
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Npgsql": "[10.0.4, )"
@@ -374,6 +375,13 @@
         }
       },
       "ingestion": {
+        "type": "Project",
+        "dependencies": {
+          "Catalog.Contracts": "[1.0.0, )",
+          "Npgsql": "[10.0.4, )"
+        }
+      },
+      "intelligence": {
         "type": "Project",
         "dependencies": {
           "Catalog.Contracts": "[1.0.0, )",
