@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Headphone catalog
-  version: 1.3.0
+  version: 1.4.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -335,6 +335,19 @@ components:
     Products:
       type: array
       items: { $ref: '#/components/schemas/Product' }
+    ReviewReference:
+      type: object
+      additionalProperties: false
+      required: [variantId, revision, category, source, url, observedAt, expiresAt, license]
+      properties:
+        variantId: { type: string }
+        revision: { type: string }
+        category: { enum: [community, expert] }
+        source: { type: string }
+        url: { type: string, format: uri, pattern: '^https://[a-z0-9.-]+/(reviews|posts|threads)/[1-9][0-9]{0,18}$' }
+        observedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        license: { type: string }
     Product:
       type: object
       required: [variant, formLabel, lowestTotal]
@@ -351,6 +364,11 @@ components:
         fields:
           type: array
           items: { $ref: '#/components/schemas/PublishedField' }
+        reviews:
+          description: Reviewed document links on product detail and comparison only. Empty on browse.
+          type: array
+          maxItems: 120
+          items: { $ref: '#/components/schemas/ReviewReference' }
         lowestTotal: { $ref: '#/components/schemas/Amount' }
         photo:
           description: Unmodified approved photograph. Show the credit, source and license with the photo.

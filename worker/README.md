@@ -6,6 +6,10 @@ The worker discovers candidates in two public directories and separately process
 
 Use the publication connection with `catalog_projection` membership and migration [010](../database/010_evidence.sql). Run `dotnet run --project worker --no-restore -- expire` to remove expired observations in batches of at most 256. Add `--once` for a single pass. Output is `expired` or `idle`. Reads enforce expiry even when the process is offline. The database handles grant revisions synchronously.
 
+## Review Intake
+
+Apply [015](../database/015_opinions.sql) and set `CATALOG_DATABASE` to the publication connection. Pipe one UTF-8 JSON [OpinionEvent](../contracts/Evidence.cs) to `dotnet run --project worker --no-restore -- opinion`. Use the exact property names and an observation timestamp with a UTC offset. Input is limited to 16 KiB and 15 seconds. The worker accepts a classified record from a trusted collector. It never fetches the link. A successful insert prints `pending`. A duplicate, invalid record or expired grant cannot publish a document. Follow the [review procedure](../services/publication/README.md#review-documents) with a separate rights connection. The existing expiry process also handles review documents.
+
 ## Local Verification
 
 Run the [root verification commands](../README.md#verification). The [refresh tests](../tests/postgres/RefreshTests.cs) simulate a manufacturer and shop with local responses. The [worker command tests](../tests/postgres/WorkerTests.cs) run separate processes with temporary PostgreSQL. The expected totals are 515 EUR and 505 EUR, in that order. The server stops at the end of the test.

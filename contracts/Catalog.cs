@@ -27,11 +27,15 @@ public sealed record Grant(long Version, Usage Allowed, DateTimeOffset ExpiresAt
 }
 
 public sealed record Listing(string Source, long GrantVersion, Quote Quote);
+public sealed record ReviewReference(string VariantId, string Revision, string Category, string Source,
+    string Url, DateTimeOffset ObservedAt, DateTimeOffset ExpiresAt, string License);
+
 public sealed record Snapshot(long PublicationVersion, long RightsVersion,
     ImmutableArray<Variant> Variants, ImmutableDictionary<string, Grant> Grants,
     ImmutableArray<Listing> Listings, ImmutableArray<Listing> History)
 {
     public ImmutableArray<VerifiedField> Fields { get; init; } = [];
+    public ImmutableArray<ReviewReference> Reviews { get; init; } = [];
     public CatalogWindow? Window { get; init; }
 }
 

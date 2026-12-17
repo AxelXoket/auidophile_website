@@ -154,7 +154,7 @@ public sealed partial class CatalogTests
         var product = Assert.Single((await feeds.Read()).Variants, v=>v.Id==FeedFixture.Id);
         await Execute(rights, $"SELECT rights.bind_hardware('{JsonSerializer.Serialize(product)}',1,'v1')");
         var first = new FieldEvent(product, 1, Weight, "maker", 1, 1, 1,
-            "https://maker.example/spec", new string('a',64), FeedTime);
+            "https://maker.example/spec", new string('a',64), (await DatabaseTime(admin)).AddMinutes(-5));
         var second = first with { Source="shop", Url="https://shop.example/test", Digest=new string('b',64) };
         await using var host = new AccountHost(fixture.Connection(db,"test_account"));
         using var client = await host.Client();
@@ -176,8 +176,9 @@ public sealed partial class CatalogTests
                 await Execute(rights,$"SELECT rights.bind_hardware('{JsonSerializer.Serialize(product)}',2,'v2')");
                 break;
             case "wrong-url": second=second with { Url="https://other.example/spec" }; break;
-            case "old-proof": second=second with { ObservedAt=DateTimeOffset.UtcNow.AddDays(-2) }; break;
-            case "future": second=second with { ObservedAt=DateTimeOffset.UtcNow.AddHours(1) }; break;
+            case "old-proof": second=second with { ObservedAt=(await DatabaseTime(admin)).AddDays(-2).AddMinutes(-1) }; break;
+            case "publish": second=second with { ObservedAt=(await DatabaseTime(admin)).AddDays(-2).AddMinutes(1) }; break;
+            case "future": second=second with { ObservedAt=(await DatabaseTime(admin)).AddHours(1) }; break;
             case "expired": await Execute(admin,"UPDATE rights.field_grant SET expires_at=now() WHERE source='shop'"); break;
             case "no-maker": (first,second)=(second,first); break;
             case "gap": second=second with { Sequence=2 }; break;
@@ -187,7 +188,6 @@ public sealed partial class CatalogTests
                 break;
             case "dismissed": Assert.Equal("dismissed",await Scalar(rights,close)); break;
         }
-
         Task<string> Verify() => VerifyCheckAsync(checks,[first,second],Cancel);
         if (scenario=="publish")
         {
@@ -299,6 +299,10 @@ public sealed partial class CatalogTests
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,error.SqlState);
         }
     }
+
+    // The publication window is evaluated by PostgreSQL, which may run on a different host.
+    private static async Task<DateTimeOffset> DatabaseTime(NpgsqlConnection admin) =>
+        new((DateTime)(await Scalar(admin,"SELECT clock_timestamp()"))!);
 
     private async Task ExpireCheck(string db,NpgsqlConnection admin)
     {

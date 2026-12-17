@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.4.0
+  version: 1.5.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -604,6 +604,49 @@ components:
               observedAt: { type: string, format: date-time }
               expiresAt: { type: string, format: date-time }
               digest: { type: string }
+    OpinionSummary:
+      type: object
+      additionalProperties: false
+      required: [truncated, groups]
+      properties:
+        truncated: { type: boolean, description: More than 120 eligible observations before removing copies. }
+        groups:
+          type: array
+          maxItems: 120
+          items: { $ref: '#/components/schemas/OpinionGroup' }
+    OpinionGroup:
+      type: object
+      additionalProperties: false
+      required: [field, topic, setting, revision, earliest, latest, observations, positive, negative, mixed, references]
+      properties:
+        field: { enum: [community, expert] }
+        topic: { enum: [bass, vocals, treble, soundstage, comfort, isolation, leakage, durability, firmware, fit, issue] }
+        setting: { enum: [unspecified, commute, studio, office, home, exercise, glasses, foam-tips, silicone-tips, stock-pads, replacement-pads, long-term] }
+        revision: { type: string }
+        earliest: { type: string, format: date-time }
+        latest: { type: string, format: date-time }
+        observations: { type: integer, minimum: 1, maximum: 120 }
+        positive: { type: integer, minimum: 0, maximum: 120 }
+        negative: { type: integer, minimum: 0, maximum: 120 }
+        mixed: { type: integer, minimum: 0, maximum: 120 }
+        references:
+          type: array
+          minItems: 1
+          maxItems: 120
+          items:
+            type: object
+            additionalProperties: false
+            required: [source, url, digest, position, observedAt, expiresAt, grantVersion, fieldVersion, license]
+            properties:
+              source: { type: string }
+              url: { type: string, format: uri, pattern: '^https://[a-z0-9.-]+/(reviews|posts|threads)/[1-9][0-9]{0,18}$' }
+              digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+              position: { enum: [positive, negative, mixed] }
+              observedAt: { type: string, format: date-time }
+              expiresAt: { type: string, format: date-time }
+              grantVersion: { type: integer, minimum: 1 }
+              fieldVersion: { type: integer, minimum: 1 }
+              license: { type: string }
     JobStatus:
       allOf:
         - { $ref: '#/components/schemas/JobReceipt' }
@@ -638,6 +681,7 @@ components:
                       variantId: { type: string }
                       reason: { enum: [catalog, reference, wireless, within-budget] }
                       offer: { $ref: '#/components/schemas/AdviceOffer' }
+                      opinions: { $ref: '#/components/schemas/OpinionSummary' }
                       facts:
                         type: array
                         items: { $ref: '#/components/schemas/AdviceFact' }

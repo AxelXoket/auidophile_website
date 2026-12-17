@@ -20,6 +20,14 @@ Measurements from different setups remain distinct. Conflicting values under the
 
 [PostgresPublisher](PostgresPublisher.cs) stores source rights and the catalog projection through separate database roles. Concurrent publications lock the same checkpoint. Invalid publications leave the previous projection in place. Revoked source rows may remain in the tables until the next publication. The [public view](../../database/001_catalog.sql) excludes them immediately from new requests.
 
+## Review Documents
+
+Apply [015](../../database/015_opinions.sql) after 014. Use a separate field grant for `expert` or `community`. Both the source and field must allow reading, storage and commercial use. A trusted collector checks the document, hashes its bytes and passes one [OpinionEvent](../../contracts/Evidence.cs) to the [worker](../../worker/README.md#review-intake). The publication role can submit a record but cannot approve it. The database checks the hardware, grant revisions, observation time, category and URL. Only canonical HTTPS paths of the form `/posts/123`, `/threads/123` or `/reviews/123` on the registered host qualify. Profile links, query strings and quoted text are excluded.
+
+With the rights connection, inspect `rights.pending_opinion`. Confirm the source, digest, usage terms, hardware, observation date and classification against the document. Call `rights.review_opinion(key, digest, contributor_group, document_group)` using the exact pending key and digest. Use opaque UUIDs for related contributors and original documents across sources. Do not derive these from names or mail addresses. Keep uncertain matches pending or remove them with `rights.remove_opinion(key, digest)`. The same removal works after approval. The review step relies on this independent verification. A submitted digest alone cannot establish authorship or accuracy.
+
+Public [references](../public-api/README.md#database-reads) and [private reports](../intelligence/README.md#review-evidence) recheck rights. A change to the source or field grant version removes its observations. Natural expiry hides documents before the [retention worker](../../worker/README.md#field-retention) removes them. The maximum observation age is 365 days. A shorter grant wins.
+
 ## Catalog Checks
 
 Apply [014](../../database/014_catalog_checks.sql) and use a separate login with only `catalog_checks` membership. Read pending topics through `projection.pending_checks`. The queue contains a product ID, hardware version, topic, UTC date and decision. Repeated messages cannot add votes or supply evidence.

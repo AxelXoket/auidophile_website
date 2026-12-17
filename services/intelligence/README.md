@@ -16,6 +16,12 @@ The [evidence tests](../../tests/postgres/AdviceTests.cs) use synthetic offers, 
 
 After [014](../../database/014_catalog_checks.sql), a completed chat about one identified product can suggest a [catalog check](../publication/README.md#catalog-checks). The [English and Turkish terms](../accounts/ListeningIntent.cs) identify a narrow set of possible changes. The queue never receives chat text, an account, a job ID or a proposed value. Checks require the product to appear in the verified response and have a bound hardware revision. Firmware, price, revision, safety and issue reports require separate review. A message cannot change an offer, publish a warning or trigger an external search.
 
+## Review Evidence
+
+After [015](../../database/015_opinions.sql), new deep research jobs include `choices[].opinions` in the [private response](../../contracts/accounts-api.yaml). Chat has no such section. The service assembles it from [reviewed documents](../publication/README.md#review-documents). It requires display, search and summarization rights in addition to the collection rights. An external route also requires transfer permission. Model calls receive no review text or contributor identifiers. Source removal or an evidence change hides the old report.
+
+The service takes the latest 120 eligible observations per product. `truncated` flags a longer history. Within each topic and listening condition, a repeated source root, contributor group, original document or digest cannot cast another vote. The newest accepted observation wins. Within those 120 observations, a discarded copy cannot exclude a different older view. A burst of copies can still push older views beyond the sample limit. Each group separates expert and community reports and shows dates, hardware revision, positive, negative and mixed counts with their references. Counts describe this sample only. They cannot establish a defect rate. The [tests](../../tests/postgres/OpinionTests.cs) include conflicting views, shared roots, deletion, remote permissions and expiry.
+
 ## Model Boundary
 
 The command line starts only the local worker. The [OpenRouter adapter](OpenRouterProvider.cs) has no default region, model, approval or API key. The [protocol tests](../../tests/postgres/RouterTests.cs) use an in-memory HTTP handler. They do not establish that a real provider satisfies regional restrictions or respects a spending limit.

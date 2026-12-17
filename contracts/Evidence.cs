@@ -63,5 +63,8 @@ public sealed record FieldValue(string Revision, string Kind, string Unit, decim
 public sealed record VerifiedField(Variant Variant, FieldValue Value, SourceProof[] Proofs, bool Searchable = false);
 public sealed record FieldEvent(Variant Variant, long HardwareVersion, FieldValue Value, string Source,
     long SourceVersion, long FieldVersion, long Sequence, string Url, string Digest, DateTimeOffset ObservedAt);
+public sealed record OpinionEvent(Variant Variant, long HardwareVersion, string Source, string Category,
+    long SourceVersion, long FieldVersion, string Digest, string Url, string Topic, string Setting,
+    string Position, DateTimeOffset ObservedAt);
 public sealed record ComparisonLimit(string VariantId, string Reason);
 public sealed record PublishedField(FieldValue Value, SourceProof[] Proofs, ComparisonLimit[] IncompatibleWith);

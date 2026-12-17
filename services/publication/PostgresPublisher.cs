@@ -7,6 +7,20 @@ namespace Catalog.Publication;
 
 public static class PostgresPublisher
 {
+    public static async Task<Guid?> RecordOpinionAsync(NpgsqlConnection connection, OpinionEvent entry,
+        CancellationToken cancel)
+    {
+        await using var cmd = new NpgsqlCommand("""
+            SELECT projection.submit_opinion($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+            """, connection);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(entry.Variant));
+        foreach (var value in new object[] { entry.HardwareVersion, entry.Source, entry.Category,
+            entry.SourceVersion, entry.FieldVersion, entry.Digest, entry.Url, entry.Topic, entry.Setting,
+            entry.Position, entry.ObservedAt.ToUniversalTime() })
+            cmd.Parameters.AddWithValue(value);
+        return await cmd.ExecuteScalarAsync(cancel) as Guid?;
+    }
+
     public static async Task<string> VerifyCheckAsync(NpgsqlDataSource data, FieldEvent[]? proof, CancellationToken cancel)
     {
         if (proof is not [_, _] || proof.Any(p => p?.Variant == null || p.Value == null ||

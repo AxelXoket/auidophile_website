@@ -19,6 +19,8 @@ Repeated values of `brand`, `form`, `driver` or `enclosure` are alternatives. Co
 
 ## Database Reads
 
+After [015](../../database/015_opinions.sql), detail and comparison responses include `reviews` with approved expert and community links, dates, hardware revision and license. The API selects distinct URLs from up to 120 recent eligible observations per product. A source needs display permission. Browse returns an empty list. These are individual links. [Private research](../intelligence/README.md#review-evidence) applies additional permissions and groups observations.
+
 [read_model.detail](../../database/010_evidence.sql) adds approved fields to the same snapshot for detail, measurements and comparisons. Each field includes the hardware revision, units, sources, license versions and dates. A curve preserves zero values. Missing evidence yields an empty array. Only overlay curves of the same kind when neither lists the other variant in `incompatibleWith`. Check [measurement limits](tests/EvidenceChecks.cs) before rendering a comparison.
 
 The HTTP service uses [read_model.browse](../../database/011_browse.sql) to select a page or filter options. PostgreSQL computes search keys on publication. Trigrams narrow the possible spellings before a single edit is checked. The order ends with the unique variant ID. [read_model.slice](../../database/008_catalog_reads.sql) reads selected variants and destination-specific offers at the same statement timestamp. Only price history requests include historical samples. The full catalog view remains available for snapshot checks.

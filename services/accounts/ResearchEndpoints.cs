@@ -44,6 +44,7 @@ internal static class ResearchEndpoints
         cmd.Parameters.AddWithValue(operation);
         cmd.Parameters.AddWithValue(security.Index("operation", key));
         cmd.Parameters.AddWithValue(security.Index("question", JsonSerializer.Serialize(body, ResearchJson.Options)));
+        if (operation == "research") intent = intent with { Deep = true, ReviewTopic = null };
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(intent, ResearchJson.Options));
         await using var rows = await cmd.ExecuteReaderAsync(ct);
         await rows.ReadAsync(ct);

@@ -9,7 +9,8 @@ public sealed record ResearchRequest(string Question, string[]? VariantIds = nul
 
 public sealed record ResearchIntent(string[] VariantIds, string[] Topics, string Lang,
     Destination? Destination, decimal? Maximum,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReviewTopic = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReviewTopic = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Deep = false);
 
 public sealed record ResearchTask(Guid Id, long Generation, string Operation, ResearchIntent Intent, long CeilingMicros);
 public sealed record CatalogChoice(string VariantId, string Reason);
