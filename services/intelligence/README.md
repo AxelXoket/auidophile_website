@@ -12,6 +12,10 @@ Request weight, driver, enclosure, sensitivity or impedance to see current findi
 
 The [evidence tests](../../tests/postgres/AdviceTests.cs) use synthetic offers, two accounts and expiring grants. No listening score, comfort rating or upgrade benefit is inferred from specifications.
 
+## Catalog Follow-up
+
+After [014](../../database/014_catalog_checks.sql), a completed chat about one identified product can suggest a [catalog check](../publication/README.md#catalog-checks). The [English and Turkish terms](../accounts/ListeningIntent.cs) identify a narrow set of possible changes. The queue never receives chat text, an account, a job ID or a proposed value. Checks require the product to appear in the verified response and have a bound hardware revision. Firmware, price, revision, safety and issue reports require separate review. A message cannot change an offer, publish a warning or trigger an external search.
+
 ## Model Boundary
 
 The command line starts only the local worker. The [OpenRouter adapter](OpenRouterProvider.cs) has no default region, model, approval or API key. The [protocol tests](../../tests/postgres/RouterTests.cs) use an in-memory HTTP handler. They do not establish that a real provider satisfies regional restrictions or respects a spending limit.

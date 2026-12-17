@@ -1,4 +1,7 @@
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Catalog.Contracts;
 using Catalog.Ingestion;
 using Catalog.PublicApi;
 using Catalog.Publication;
@@ -12,11 +15,11 @@ if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
     return result.Status == "received" ? 0 : 1;
 }
 
-if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify"] or
+if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify" or "verify"] or
     ["collect" or "publish" or "discover" or "expire" or "notify", "--once"]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire, notify or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire, notify, verify or serve.");
     return 2;
 }
 var settings = new NpgsqlConnectionStringBuilder(connection);
@@ -27,6 +30,30 @@ if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.V
 }
 
 await using var data = NpgsqlDataSource.Create(settings.ConnectionString);
+if (args[0] == "verify")
+{
+    if (!Console.IsInputRedirected) return 2;
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    try
+    {
+        var buffer = new byte[16385];
+        var size = await Console.OpenStandardInput().ReadAtLeastAsync(buffer, buffer.Length, false, deadline.Token);
+        if (size == buffer.Length) return 2;
+        var proof = JsonSerializer.Deserialize<FieldEvent[]>(buffer.AsSpan(0, size), new JsonSerializerOptions
+        {
+            MaxDepth=12, AllowDuplicateProperties=false, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow
+        });
+        var outcome = await PostgresPublisher.VerifyCheckAsync(data, proof, deadline.Token);
+        Console.WriteLine(outcome);
+        return outcome is "published" or "review" ? 0 : 1;
+    }
+    catch (Exception error) when (error is JsonException or IOException or OperationCanceledException or NpgsqlException)
+    {
+        Console.Error.WriteLine("Cannot verify the submitted evidence.");
+        return 1;
+    }
+}
+
 if (args[0] == "serve")
 {
     var port = 5080;

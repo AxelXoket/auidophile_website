@@ -13,7 +13,7 @@ public sealed partial class CatalogTests
     {
         private readonly Process process;
 
-        public WorkerProcess(string mode, string database, bool once = false)
+        public WorkerProcess(string mode, string database, bool once = false, string? input = null)
         {
             var output = new DirectoryInfo(AppContext.BaseDirectory);
             var root = output.Parent!.Parent!.Parent!.Parent!.Parent!;
@@ -24,7 +24,8 @@ public sealed partial class CatalogTests
             var info = new ProcessStartInfo
             {
                 FileName = host == null ? "dotnet" : Path.Combine(host, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"),
-                UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = input != null,
+                CreateNoWindow = true
             };
             info.ArgumentList.Add(worker);
             info.ArgumentList.Add(mode);
@@ -39,6 +40,11 @@ public sealed partial class CatalogTests
                 info.Environment[key] = "http://127.0.0.1:1";
             info.Environment["NO_PROXY"] = "";
             process = Process.Start(info)!;
+            if (input != null)
+            {
+                process.StandardInput.Write(input);
+                process.StandardInput.Close();
+            }
         }
 
         public async Task<string> Output()
@@ -47,10 +53,10 @@ public sealed partial class CatalogTests
             return line ?? throw new InvalidOperationException("Worker exited without a result.");
         }
 
-        public async Task Completed()
+        public async Task Completed(int expected = 0)
         {
             await process.WaitForExitAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(10), Cancel);
-            Assert.Equal(0, process.ExitCode);
+            Assert.Equal(expected, process.ExitCode);
         }
 
         public void Dispose()

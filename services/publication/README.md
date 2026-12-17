@@ -19,3 +19,15 @@ Each source or field grant revision removes the corresponding observations and r
 Measurements from different setups remain distinct. Conflicting values under the same setup require a decision. Comparisons look for a matching setup across all published curves for each selected variant.
 
 [PostgresPublisher](PostgresPublisher.cs) stores source rights and the catalog projection through separate database roles. Concurrent publications lock the same checkpoint. Invalid publications leave the previous projection in place. Revoked source rows may remain in the tables until the next publication. The [public view](../../database/001_catalog.sql) excludes them immediately from new requests.
+
+## Catalog Checks
+
+Apply [014](../../database/014_catalog_checks.sql) and use a separate login with only `catalog_checks` membership. Read pending topics through `projection.pending_checks`. The queue contains a product ID, hardware version, topic, UTC date and decision. Repeated messages cannot add votes or supply evidence.
+
+For an open topic, provide two independently collected [FieldEvent](../../contracts/Evidence.cs) objects as one JSON array, manufacturer first. Use the property names in the contract. Pipe the array to `dotnet run --project worker --no-restore -- verify` with the checks connection in `CATALOG_DATABASE`. Input is limited to 16 KiB. No web requests or model calls are made. Only trusted collectors should have this connection. They must compute document digests from the source bytes and verify licensing before submitting the observations.
+
+Both active feeds must identify the same variant and manufacturer code. Documents must come from independent hosts and roots, have distinct digests, be at most two days old and agree on the hardware and value. Only a missing scalar or category can be filled. A conflicting value or existing field goes to review. Neither a single document nor a failed second write publishes anything.
+
+The command returns `published` or `review` on success. Invalid, unknown, dismissed, withdrawn and conflicting submissions return a nonzero exit. The rights role can call `rights.close_check(product, hardware_version, topic)` to dismiss a check or withdraw its exact observations. Later observations remain independent. Grant changes remove affected documents. [Database and worker tests](../../tests/postgres/CatalogReviewTests.cs) cover publication, replay, provenance, withdrawal and access.
+
+When a grant expires, public reads hide the affected value and repeat verification returns `withdrawn` immediately. The stored decision remains unchanged until the [expiry worker](../../worker/README.md#field-retention) removes the expired observation. That transaction records one withdrawal. Later cleanup passes cannot repeat it.

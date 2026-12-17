@@ -7,6 +7,16 @@ namespace Catalog.Publication;
 
 public static class PostgresPublisher
 {
+    public static async Task<string> VerifyCheckAsync(NpgsqlDataSource data, FieldEvent[]? proof, CancellationToken cancel)
+    {
+        if (proof is not [_, _] || proof.Any(p => p?.Variant == null || p.Value == null ||
+                p.Value.Curve != null || !p.Value.Valid())) return "invalid";
+        await using var command = data.CreateCommand("SELECT projection.verify_check($1,$2)");
+        foreach (var entry in proof)
+            command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(entry));
+        return (string)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
     public static async Task<string> ExpireFieldsAsync(NpgsqlDataSource data, CancellationToken cancel)
     {
         await using var command = data.CreateCommand("SELECT projection.expire_fields()");

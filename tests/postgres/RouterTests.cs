@@ -152,7 +152,16 @@ public sealed partial class CatalogTests
             scenario=="ceiling" ? controls with { AccountLimitMicros=101 } : controls);
         var stub=new RouterStub(scenario);
         using var provider=new OpenRouterProvider(gate,"fixture-token",TimeProvider.System,stub);
-        await using var data=NpgsqlDataSource.Create(fixture.Connection(db,"test_intelligence"));
+        var connections = 0;
+        var builder = new NpgsqlDataSourceBuilder(fixture.Connection(db, "test_intelligence"));
+        builder.ConnectionStringBuilder.Pooling = true;
+        builder.ConnectionStringBuilder.MaxPoolSize = 1;
+        builder.UsePhysicalConnectionInitializer(_ => Interlocked.Increment(ref connections), _ =>
+        {
+            Interlocked.Increment(ref connections);
+            return Task.CompletedTask;
+        });
+        await using var data = builder.Build();
         var worker=new ResearchWorker(data,provider);
         var task=await worker.Claim(Cancel);
         Assert.NotNull(task);
@@ -160,6 +169,7 @@ public sealed partial class CatalogTests
         Assert.Equal("stale",await worker.Execute(task,Cancel));
         Assert.Equal("idle",await worker.RunOnce(Cancel));
         Assert.Equal(calls,stub.Calls);
+        Assert.Equal(1, connections);
         var state=await State(client,id,outcome,settlement);
         Assert.Equal(amount,(long?)state["cost"]!["spentMicros"]);
         Assert.Equal(calls==1,await Scalar(admin,"SELECT dispatched_at IS NOT NULL FROM billing.reservation"));

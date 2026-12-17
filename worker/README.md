@@ -27,6 +27,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [011](../database/011_browse.sql) | [Catalog paging](../services/public-api/README.md#paging-and-filters) and indexed search keys. The migration creates the bundled PostgreSQL `pg_trgm` extension in a dedicated schema. |
 | [012](../database/012_alerts.sql) | [Watches and in-app notifications](../services/accounts/README.md#watches-and-notifications) |
 | [013](../database/013_advice.sql) | [Research evidence and budget checks](../services/intelligence/README.md#catalog-evidence) |
+| [014](../database/014_catalog_checks.sql) | [Catalog checks from completed conversations](../services/publication/README.md#catalog-checks) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -38,6 +39,7 @@ Give each process its own login role and `CATALOG_DATABASE`. Keep credentials ou
 | `publish` | `catalog_projection` | Check the source version and rights again, then update the projection |
 | `expire` | `catalog_projection` | Remove expired field evidence |
 | `notify` | `catalog_alerts` | Evaluate one due Premium watch per transaction |
+| `verify` | `catalog_checks` | Check one pair of licensed field observations from standard input |
 | `serve` | `catalog_reader` | Serve the read-only catalog on loopback |
 
 Build from the repository root. Run the last three commands in separate processes, each with its role's connection string.
