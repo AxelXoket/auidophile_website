@@ -32,6 +32,9 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [012](../database/012_alerts.sql) | [Watches and in-app notifications](../services/accounts/README.md#watches-and-notifications) |
 | [013](../database/013_advice.sql) | [Research evidence and budget checks](../services/intelligence/README.md#catalog-evidence) |
 | [014](../database/014_catalog_checks.sql) | [Catalog checks from completed conversations](../services/publication/README.md#catalog-checks) |
+| [015](../database/015_opinions.sql) | [Reviewed source documents](../services/publication/README.md#review-documents) |
+| [016](../database/016_library.sql) | [Research history and refresh](../services/intelligence/README.md#history-and-refresh) |
+| [017](../database/017_decision.sql) | [Decision evidence and measurements](../services/intelligence/README.md#decision-evidence) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 

@@ -18,11 +18,27 @@ public sealed partial class CatalogTests
     private const Usage FeedRights = Usage.Read | Usage.Store | Usage.Display | Usage.Search | Usage.Commercial;
     private static DateTimeOffset FeedTime => DateTimeOffset.UtcNow.AddMinutes(-5);
 
-    private sealed class RefreshDb(DatabaseFixture fixture, string database) : IAsyncDisposable
+    private sealed class RefreshDb(DatabaseFixture fixture, string database, Action? opened = null) : IAsyncDisposable
     {
-        public readonly NpgsqlDataSource Collector = NpgsqlDataSource.Create(fixture.Connection(database, "test_ingestion"));
-        public readonly NpgsqlDataSource Publisher = NpgsqlDataSource.Create(fixture.Connection(database, "test_projection"));
-        public readonly NpgsqlDataSource Reader = NpgsqlDataSource.Create(fixture.Connection(database, "test_reader"));
+        public const int Limit = 4;
+        public readonly NpgsqlDataSource Collector = CreateSource(fixture.Connection(database, "test_ingestion"), opened);
+        public readonly NpgsqlDataSource Publisher = CreateSource(fixture.Connection(database, "test_projection"), opened);
+        public readonly NpgsqlDataSource Reader = CreateSource(fixture.Connection(database, "test_reader"), opened);
+
+        private static NpgsqlDataSource CreateSource(string connection, Action? opened)
+        {
+            var builder = new NpgsqlDataSourceBuilder(connection);
+            builder.ConnectionStringBuilder.Pooling = true;
+            builder.ConnectionStringBuilder.MaxPoolSize = Limit;
+            if (opened is not null)
+                builder.UsePhysicalConnectionInitializer(_ => opened(), _ =>
+                {
+                    opened();
+                    return Task.CompletedTask;
+                });
+            return builder.Build();
+        }
+
         public FeedQueue Queue => new(Collector);
         public Task<string> Publish() => ApplyNextAsync(Publisher, Cancel);
         public Task<Snapshot> Read() => new PostgresCatalog(Reader).ReadAsync(Cancel);
@@ -71,6 +87,59 @@ public sealed partial class CatalogTests
 
     private static Task Due(NpgsqlConnection admin, string source) =>
         Execute(admin, $"UPDATE ingestion.feed SET next_at = now() WHERE source = '{source}'");
+
+    [Fact]
+    public async Task FeedSessionsStayIsolatedAndReusable()
+    {
+        var db = await Published();
+        var opens = 0;
+        await using var feeds = new RefreshDb(fixture, db, () => Interlocked.Increment(ref opens));
+        async Task<int> Session(NpgsqlDataSource source, string role)
+        {
+            await using var connection = await source.OpenConnectionAsync(Cancel);
+            Assert.Equal(role, await Scalar(connection, "SELECT current_user"));
+            Assert.Equal(db, await Scalar(connection, "SELECT current_database()"));
+            Assert.NotEqual("feed-probe", await Scalar(connection, "SHOW application_name"));
+            await Execute(connection, "SET application_name = 'feed-probe'");
+            return connection.ProcessID;
+        }
+
+        async Task<int[]> Sessions() =>
+        [
+            await Session(feeds.Collector, "test_ingestion"),
+            await Session(feeds.Publisher, "test_projection"),
+            await Session(feeds.Reader, "test_reader")
+        ];
+
+        var before = await Sessions();
+        Assert.Distinct(before);
+        await feeds.Register("maker", true);
+        await feeds.Import("maker", List(FeedTime, null));
+        await feeds.Register("shop", false);
+        await feeds.Import("shop", List(FeedTime));
+        Assert.Contains((await feeds.Read()).Variants, v => v.Id == Id);
+        var after = await Sessions();
+        Assert.Equal(before.Length, opens);
+        Assert.Equal(before, after);
+
+        var busy = new List<NpgsqlConnection>();
+        try
+        {
+            for (var i = 0; i < RefreshDb.Limit; i++)
+                busy.Add(await feeds.Publisher.OpenConnectionAsync(Cancel));
+            Assert.Distinct(busy.Select(c => c.ProcessID));
+            var next = feeds.Publisher.OpenConnectionAsync(Cancel);
+            var released = busy[0].ProcessID;
+            await busy[0].CloseAsync();
+            await using var resumed = await next;
+            Assert.Equal(released, resumed.ProcessID);
+            Assert.Equal(before.Length + RefreshDb.Limit - 1, opens);
+        }
+        finally
+        {
+            foreach (var connection in busy) await connection.DisposeAsync();
+        }
+    }
 
     [Fact]
     public async Task VerifiedDiscoveryAndImmediateWithdrawal()
@@ -381,9 +450,17 @@ public sealed partial class CatalogTests
         await feeds.Register("shop", false);
         var job = Assert.IsType<FeedLease>(await feeds.Queue.Acquire(Cancel));
         Assert.Null(await feeds.Queue.Acquire(Cancel));
-        await Execute(admin, "UPDATE ingestion.feed SET lease_end = now()");
+        var due = await Scalar(admin, "SELECT next_at FROM ingestion.feed");
+        await Execute(admin, "UPDATE ingestion.feed SET lease_end = clock_timestamp() - interval '1 minute'");
         Assert.Equal("stale", await feeds.Queue.Complete(job, new("timeout"), Cancel));
+        Assert.Equal(due, await Scalar(admin, "SELECT next_at FROM ingestion.feed"));
         await using var restarted = new RefreshDb(fixture, db);
+        await using (var held = await admin.BeginTransactionAsync(Cancel))
+        {
+            await Execute(admin, "SELECT 1 FROM ingestion.feed FOR UPDATE");
+            Assert.Null(await restarted.Queue.Acquire(Cancel));
+            await held.RollbackAsync(Cancel);
+        }
         var next = Assert.IsType<FeedLease>(await restarted.Queue.Acquire(Cancel));
         Assert.NotEqual(job.Token, next.Token);
         Assert.Equal("stale", await feeds.Queue.Complete(job, new("timeout"), Cancel));

@@ -22,6 +22,18 @@ After [015](../../database/015_opinions.sql), new deep research jobs include `ch
 
 The service takes the latest 120 eligible observations per product. `truncated` flags a longer history. Within each topic and listening condition, a repeated source root, contributor group, original document or digest cannot cast another vote. The newest accepted observation wins. Within those 120 observations, a discarded copy cannot exclude a different older view. A burst of copies can still push older views beyond the sample limit. Each group separates expert and community reports and shows dates, hardware revision, positive, negative and mixed counts with their references. Counts describe this sample only. They cannot establish a defect rate. The [tests](../../tests/postgres/OpinionTests.cs) include conflicting views, shared roots, deletion, remote permissions and expiry.
 
+## Decision Evidence
+
+After [017](../../database/017_decision.sql), newly reserved deep reports include `brief.version` 1. Earlier reports and chat keep their original response shape. Refreshing an earlier report starts a new job in the current format. The question is represented by recognized topics and structured filters. Unrecognized text is discarded.
+
+The brief lists up to 40 eligible products in catalog order. A rank from 1 to 5 points to a selection. An alternative has no rank. For explicitly requested products, the report distinguishes a wireless requirement, missing evidence, an unverified delivered total and an offer over budget. Only the last exclusion includes the authorized price that ruled it out. A missing total cannot establish stock or affordability. An offer indicates availability at observation time. No purchase or delivery is guaranteed.
+
+Each choice keeps its technical facts and [review groups](#review-evidence). The zero-based `issueGroups` indices refer to reports of issues in those groups. They do not prove a defect. The account API adds `inCollection` only for currently saved selections when the listener reads a report. A saved product is no evidence of an upgrade.
+
+The measurement summary takes up to three reviewed setups per kind, ordered by source and digest. It includes samples at 60, 100, 1000, 3000, 6000 and 10000 Hz only when measured at that exact frequency. Open the [product measurements](../../contracts/public-api.yaml) for full curves. `incompatibleWith` lists other selections without a matching kind, unit, setup and shared frequency in this sample. Compare only the frequencies measured in both setups. Different calibration, fit, channel or baseline prevents a direct comparison. The service infers no listening preference from these samples.
+
+The [decision tests](../../tests/postgres/DecisionTests.cs) change prices, stock, delivery, measurements and permissions during the job. A change to the evidence blocks dispatch, invalidates the response or hides a completed report. Changing a collection never changes the model input.
+
 ## Model Boundary
 
 The command line starts only the local worker. The [OpenRouter adapter](OpenRouterProvider.cs) has no default region, model, approval or API key. The [protocol tests](../../tests/postgres/RouterTests.cs) use an in-memory HTTP handler. They do not establish that a real provider satisfies regional restrictions or respects a spending limit.

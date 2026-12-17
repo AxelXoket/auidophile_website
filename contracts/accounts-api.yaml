@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.6.0
+  version: 1.7.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -722,6 +722,115 @@ components:
               grantVersion: { type: integer, minimum: 1 }
               fieldVersion: { type: integer, minimum: 1 }
               license: { type: string }
+    ResearchBrief:
+      type: object
+      additionalProperties: false
+      required: [version, topics, requested, destination, maximum, excluded, candidates, inCollection]
+      properties:
+        version: { const: 1 }
+        topics: { type: array, uniqueItems: true, items: { type: string } }
+        requested:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string }
+        destination: { $ref: '#/components/schemas/Question/properties/destination' }
+        maximum: { $ref: '#/components/schemas/Question/properties/maximum' }
+        inCollection:
+          description: Selected products currently saved by this account.
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string }
+        excluded:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [variantId, reason, offer]
+            properties:
+              variantId: { type: string }
+              reason: { enum: [no-evidence, requires-wireless, over-budget, unverified-total] }
+              offer: { $ref: '#/components/schemas/AdviceOffer' }
+            if: { properties: { reason: { const: over-budget } } }
+            then: { properties: { offer: { type: object } } }
+            else: { properties: { offer: { type: 'null' } } }
+        candidates:
+          description: Eligible shortlist in catalog order. A null rank marks an unselected alternative.
+          type: array
+          maxItems: 40
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, brand, model, form, rank, offer]
+            properties:
+              id: { type: string }
+              brand: { type: string }
+              model: { type: string }
+              form: { type: string }
+              rank: { type: [integer, 'null'], minimum: 1, maximum: 5 }
+              offer: { $ref: '#/components/schemas/AdviceOffer' }
+    ResearchMeasurements:
+      type: object
+      additionalProperties: false
+      required: [truncated, series]
+      properties:
+        truncated: { type: boolean, description: One or more measurements exceeded three setups per kind. }
+        series:
+          type: array
+          maxItems: 9
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, unit, revision, setup, uncertainty, pointCount, samples, proofs, incompatibleWith]
+            properties:
+              kind: { enum: [frequency-response, isolation, distortion] }
+              unit: { enum: [dB, '%'] }
+              revision: { type: string }
+              setup:
+                type: object
+                additionalProperties: false
+                required: [method, methodVersion, rig, calibration, software, fit, channel, baseline]
+                properties:
+                  method: { type: string }
+                  methodVersion: { type: string }
+                  rig: { type: string }
+                  calibration: { type: string }
+                  software: { type: string }
+                  fit: { type: string }
+                  channel: { enum: [left, right, mean] }
+                  baseline: { type: string }
+              uncertainty: { type: [number, 'null'], minimum: 0 }
+              pointCount: { type: integer, minimum: 2, maximum: 4096 }
+              samples:
+                type: array
+                maxItems: 6
+                items:
+                  type: object
+                  required: [hz, value]
+                  additionalProperties: false
+                  properties:
+                    hz: { enum: [60, 100, 1000, 3000, 6000, 10000] }
+                    value: { type: number }
+              proofs:
+                type: array
+                minItems: 1
+                items:
+                  allOf:
+                    - { $ref: '#/components/schemas/AdviceFact/properties/proofs/items' }
+                    - type: object
+                      required: [license, sourceVersion, fieldVersion]
+                      properties:
+                        license: { type: string }
+                        sourceVersion: { type: integer, minimum: 1 }
+                        fieldVersion: { type: integer, minimum: 1 }
+              incompatibleWith:
+                description: Other selections without both a matching setup and a shared measured frequency in this sample.
+                type: array
+                maxItems: 4
+                uniqueItems: true
+                items: { type: string }
     JobStatus:
       allOf:
         - { $ref: '#/components/schemas/JobReceipt' }
@@ -743,6 +852,7 @@ components:
               required: [lang, choices, gaps]
               properties:
                 lang: { enum: [en, tr] }
+                brief: { $ref: '#/components/schemas/ResearchBrief' }
                 existingMatch:
                   type: string
                   description: A matching product in this account's current collection.
@@ -757,6 +867,13 @@ components:
                       reason: { enum: [catalog, reference, wireless, within-budget] }
                       offer: { $ref: '#/components/schemas/AdviceOffer' }
                       opinions: { $ref: '#/components/schemas/OpinionSummary' }
+                      measurements: { $ref: '#/components/schemas/ResearchMeasurements' }
+                      issueGroups:
+                        description: Zero-based references to issue reports in this choice's opinion groups.
+                        type: array
+                        uniqueItems: true
+                        maxItems: 120
+                        items: { type: integer, minimum: 0, maximum: 119 }
                       facts:
                         type: array
                         items: { $ref: '#/components/schemas/AdviceFact' }
