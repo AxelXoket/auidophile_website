@@ -123,7 +123,7 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
 
     public async Task<ProviderReply> Run(ResearchTask task, Variant[] variants, CancellationToken ct)
     {
-        if (!Allows(task.CeilingMicros, variants)) return new("Failed",0,null);
+        if (task.Intent.Preferences != null || !Allows(task.CeilingMicros, variants)) return new("Failed",0,null);
         using var request = new HttpRequestMessage(HttpMethod.Post,
             $"https://{approval.Region}.openrouter.ai/api/v1/chat/completions");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",token);

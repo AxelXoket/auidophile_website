@@ -49,7 +49,8 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         if (snapshot.Route!=provider.Route) return "stale";
         task=task with { CeilingMicros=snapshot.Ceiling, Operation=snapshot.Operation, Intent=snapshot.Intent };
         if (snapshot.Missing || provider.Route!="local" &&
-            (provider is not OpenRouterProvider router || !router.Allows(task.CeilingMicros,snapshot.Variants)))
+            (task.Intent.Preferences != null ||
+             provider is not OpenRouterProvider router || !router.Allows(task.CeilingMicros,snapshot.Variants)))
             return await Finish(task, new("Failed", 0, null), ct);
 
         await using var send = Command("SELECT research.dispatch($1,$2,$3,$4,$5)", task);
@@ -63,7 +64,8 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
         try
         {
-            var reply = await provider.Run(task, snapshot.Variants, deadline.Token).WaitAsync(deadline.Token);
+            var input = task with { Intent = task.Intent with { Preferences = null } };
+            var reply = await provider.Run(input, snapshot.Variants, deadline.Token).WaitAsync(deadline.Token);
             result = ValidateReply(task, snapshot.Variants, reply);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or HttpRequestException
@@ -88,6 +90,8 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
     private static bool Valid(ResearchTask task, Variant[] products, ResearchReport? answer) =>
         answer is { Choices.Length: <= 5, Gaps.Length: <= 12 } && answer.Lang == task.Intent.Lang &&
         (answer.Choices.Length > 0 || answer.Gaps.Length > 0) &&
+        (task.Intent.Preferences == null ||
+            answer.Choices.Select(c => c?.VariantId).SequenceEqual(products.Take(5).Select(p => p.Id))) &&
         (task.Intent.Maximum == null || (answer.Choices.Length == 0 ? answer.Gaps.Contains("price")
             : answer.Choices.All(c => c?.Reason == "within-budget"))) &&
         answer.Choices.All(c => c != null && products.Any(p => p.Id == c.VariantId &&

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.7.0
+  version: 1.8.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -590,12 +590,57 @@ components:
             maker: { type: string }
             startsAt: { type: string, format: date-time }
             endsAt: { type: string, format: date-time }
+    ListeningPreference:
+      type: object
+      additionalProperties: false
+      required: [field, importance]
+      properties:
+        field: { enum: [form, driver, enclosure, weight, bass, vocals, treble, soundstage, comfort, isolation, leakage, fit] }
+        importance: { enum: [must, prefer, ignore] }
+        value: { type: [string, 'null'] }
+        maximumGrams: { type: [number, 'null'], exclusiveMinimum: 0, maximum: 5000 }
+      if: { properties: { importance: { const: ignore } } }
+      then: { properties: { value: { type: 'null' }, maximumGrams: { type: 'null' } } }
+      else:
+        if: { properties: { field: { const: weight } } }
+        then:
+          required: [maximumGrams]
+          properties:
+            maximumGrams: { type: number }
+            value: { type: 'null' }
+        else:
+          required: [value]
+          properties: { maximumGrams: { type: 'null' } }
+          oneOf:
+            - properties:
+                field: { const: form }
+                value: { enum: [in-ear, over-ear, on-ear, wireless-in-ear] }
+            - properties:
+                field: { const: driver }
+                value: { enum: [planar, dynamic, armature, electrostatic, hybrid] }
+            - properties:
+                field: { const: enclosure }
+                value: { enum: [open, closed, semi-open] }
+            - properties:
+                field: { enum: [bass, vocals, treble, soundstage, comfort, isolation, leakage, fit] }
+                value: { enum: [unspecified, commute, studio, office, home, exercise, glasses, foam-tips, silicone-tips, stock-pads, replacement-pads, long-term] }
+    ListeningFit:
+      type: object
+      minProperties: 1
+      propertyNames: { $ref: '#/components/schemas/ListeningPreference/properties/field' }
+      additionalProperties: { enum: [match, different, unknown, mixed, incomplete] }
     Question:
       type: object
       additionalProperties: false
       required: [question]
       properties:
         question: { type: string, minLength: 1, maxLength: 2000, pattern: '\S' }
+        preferences:
+          description: One entry per field. Active rules require local processing. A mandatory form must respect any wireless requirement.
+          type: [array, 'null']
+          uniqueItems: true
+          maxItems: 12
+          items: { $ref: '#/components/schemas/ListeningPreference' }
         lang: { enum: [en, tr], default: en }
         variantIds:
           type: [array, 'null']
@@ -729,6 +774,14 @@ components:
       properties:
         version: { const: 1 }
         topics: { type: array, uniqueItems: true, items: { type: string } }
+        preferences:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/ListeningPreference' }
+              - properties: { importance: { enum: [must, prefer] } }
         requested:
           type: array
           maxItems: 5
@@ -751,13 +804,14 @@ components:
             required: [variantId, reason, offer]
             properties:
               variantId: { type: string }
-              reason: { enum: [no-evidence, requires-wireless, over-budget, unverified-total] }
+              reason: { enum: [no-evidence, requires-wireless, over-budget, unverified-total, required-preference] }
+              fit: { $ref: '#/components/schemas/ListeningFit' }
               offer: { $ref: '#/components/schemas/AdviceOffer' }
             if: { properties: { reason: { const: over-budget } } }
             then: { properties: { offer: { type: object } } }
             else: { properties: { offer: { type: 'null' } } }
         candidates:
-          description: Eligible shortlist in catalog order. A null rank marks an unselected alternative.
+          description: Eligible shortlist in preference order, then by delivered price and product ID. A null rank marks an unselected alternative.
           type: array
           maxItems: 40
           items:
@@ -770,6 +824,8 @@ components:
               model: { type: string }
               form: { type: string }
               rank: { type: [integer, 'null'], minimum: 1, maximum: 5 }
+              fit: { $ref: '#/components/schemas/ListeningFit' }
+              saved: { type: boolean, description: Current collection membership for a personalized candidate. }
               offer: { $ref: '#/components/schemas/AdviceOffer' }
     ResearchMeasurements:
       type: object
@@ -855,7 +911,7 @@ components:
                 brief: { $ref: '#/components/schemas/ResearchBrief' }
                 existingMatch:
                   type: string
-                  description: A matching product in this account's current collection.
+                  description: A matching product in the current collection. Personalized research checks all active rules across the shortlist.
                 choices:
                   type: array
                   maxItems: 5
@@ -865,6 +921,7 @@ components:
                     properties:
                       variantId: { type: string }
                       reason: { enum: [catalog, reference, wireless, within-budget] }
+                      fit: { $ref: '#/components/schemas/ListeningFit' }
                       offer: { $ref: '#/components/schemas/AdviceOffer' }
                       opinions: { $ref: '#/components/schemas/OpinionSummary' }
                       measurements: { $ref: '#/components/schemas/ResearchMeasurements' }

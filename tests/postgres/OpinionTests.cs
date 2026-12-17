@@ -52,6 +52,16 @@ public sealed partial class CatalogTests
     private static JsonNode Observations(JsonNode report) =>
         Assert.Single(report["choices"]!.AsArray())!["opinions"]!;
 
+    private static Task RepeatOpinions(NpgsqlConnection admin,int size) =>
+        Execute(admin,$"""
+            INSERT INTO projection.opinion(id,hardware_version,source,field,field_version,digest,url,
+                topic,setting,position,observed_at,contributor,original,reviewed_at)
+            SELECT id,hardware_version,source,field,field_version,lpad(i::text,64,'0'),
+                'https://'||source||'.invalid/posts/'||i,topic,setting,'negative',observed_at-i*interval '1 minute',
+                gen_random_uuid(),gen_random_uuid(),reviewed_at
+            FROM projection.opinion CROSS JOIN generate_series(1,{size-1}) i
+            """);
+
     [Theory]
     [InlineData(120, false)]
     [InlineData(121, true)]
@@ -63,14 +73,7 @@ public sealed partial class CatalogTests
         await using var writer=await fixture.Connect(db,"test_projection");
         await using var rights=await fixture.Connect(db,"test_rights");
         Assert.True(await Approve(rights,await Opinion(writer,"panel",'a'),'a'));
-        await Execute(admin,$"""
-            INSERT INTO projection.opinion(id,hardware_version,source,field,field_version,digest,url,
-                topic,setting,position,observed_at,contributor,original,reviewed_at)
-            SELECT id,hardware_version,source,field,field_version,lpad(i::text,64,'0'),
-                'https://panel.invalid/posts/'||i,topic,setting,'negative',observed_at-i*interval '1 minute',
-                gen_random_uuid(),gen_random_uuid(),reviewed_at
-            FROM projection.opinion CROSS JOIN generate_series(1,{size-1}) i
-            """);
+        await RepeatOpinions(admin,size);
         await using var host=new AccountHost(fixture.Connection(db,"test_account"));
         using var client=await host.Client();
         var auth=await SignIn(host,client,"943");

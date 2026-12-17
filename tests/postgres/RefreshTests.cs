@@ -53,12 +53,15 @@ public sealed partial class CatalogTests
         {
             await Grant(source, 1, rights);
             await using var admin = await fixture.Connect(database);
-            await Execute(admin, $"""
+            var initiallyDue = await Scalar(admin, $"""
                 INSERT INTO ingestion.feed(source,grant_version,endpoint,root_key,evidence_ref,
                     manufacturer,brand,market,ship_to,currency)
                 VALUES ('{source}',1,'{Source(source).Endpoint}','{root ?? source}','test',
                     {maker},'Sample','DE','FR','EUR')
+                RETURNING next_at = transaction_timestamp() AND lease IS NULL AND lease_end IS NULL
                 """);
+            Assert.Equal(true, initiallyDue);
+            await Due(admin, source);
         }
 
         public async Task<string> Receive(string source, JsonObject document, string tag = "\"v1\"")
@@ -85,8 +88,9 @@ public sealed partial class CatalogTests
         }
     }
 
+    // Ready fixtures share one past instant. Ties use the queue's source order even across clock adjustments.
     private static Task Due(NpgsqlConnection admin, string source) =>
-        Execute(admin, $"UPDATE ingestion.feed SET next_at = now() WHERE source = '{source}'");
+        Execute(admin, $"UPDATE ingestion.feed SET next_at = timestamptz 'epoch' WHERE source = '{source}'");
 
     [Fact]
     public async Task FeedSessionsStayIsolatedAndReusable()

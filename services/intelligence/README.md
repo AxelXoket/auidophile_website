@@ -34,6 +34,33 @@ The measurement summary takes up to three reviewed setups per kind, ordered by s
 
 The [decision tests](../../tests/postgres/DecisionTests.cs) change prices, stock, delivery, measurements and permissions during the job. A change to the evidence blocks dispatch, invalidates the response or hides a completed report. Changing a collection never changes the model input.
 
+## Listening Preferences
+
+Apply [018](../../database/018_preferences.sql) before enabling the [preference fields](../../contracts/accounts-api.yaml). Drain existing jobs before updating the worker. A request can carry one rule per field. For example, to require in-ear models and prefer favorable comfort reports with silicone tips, send this body to `POST /api/v1/research` with the usual Premium session, CSRF token and idempotency key.
+
+```json
+{
+  "question": "Compare the available models",
+  "preferences": [
+    { "field": "form", "importance": "must", "value": "in-ear" },
+    { "field": "comfort", "importance": "prefer", "value": "silicone-tips" },
+    { "field": "weight", "importance": "prefer", "maximumGrams": 25 }
+  ]
+}
+```
+
+Only a confirmed match satisfies `must`. Unknown, conflicting or incomplete evidence never qualifies. Each matching `prefer` rule counts once. Ties use the delivered price, then the variant ID. An `ignore` rule takes no value and adds no weight. The service applies these rules before selecting up to 40 candidates and returning the first five. Wireless and delivered budget limits still apply. For driver, enclosure and weight, the service requires independent agreement. The maximum weight is inclusive.
+
+For opinions, `value` picks the exact listening condition. A match means at least one approved positive observation with no conflicting or mixed observation in that condition and no truncation. It describes the published observations. The response includes `fit` by field. Deep reports explain which requested products failed a required rule. A change to the supporting sources for an exclusion hides the report even when the outcome stays the same. A refresh keeps the active rules. No percentage or music genre predicts taste.
+
+For catalog discovery, a required form narrows the pool before checking physical evidence. Named products keep their individual exclusion reasons. Verification groups up to 64 product IDs per batch and evaluates all sources for each ID together. The ranking includes every batch before the shortlist limit applies.
+
+Personalized research marks each candidate with `saved` at read time. The `inCollection` list covers the selected five. For comparisons, price and wireless queries, `existingMatch` can also identify a saved alternative in the shortlist when all active preferences match. A saved product with unknown or conflicting results keeps its collection marker.
+
+Active rules stay in the private job. Even an ordered list of product forms could disclose preferences. A new request or refresh with active rules requires the local provider. A remote-only policy returns 503 before reserving funds. No profile is saved across unrelated requests. See [preference tests](../../tests/postgres/PreferenceTests.cs).
+
+New research and chat jobs also bind live product identities to their permitted source documents and grant versions. Losing a supporting source hides the report even when other sources still confirm the product. Earlier jobs keep their original evidence format. Refresh an earlier research report to use the new checks.
+
 ## Model Boundary
 
 The command line starts only the local worker. The [OpenRouter adapter](OpenRouterProvider.cs) has no default region, model, approval or API key. The [protocol tests](../../tests/postgres/RouterTests.cs) use an in-memory HTTP handler. They do not establish that a real provider satisfies regional restrictions or respects a spending limit.
