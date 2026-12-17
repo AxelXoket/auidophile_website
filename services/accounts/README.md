@@ -6,10 +6,19 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 | --- | --- | --- | --- |
 | Public catalog and temporary comparisons | Available | Available | Available |
 | Add, list, and remove items in a personal collection | 401 | Available | Available |
+| Export private data or remove one history item | 401 | Fresh sign-in | Fresh sign-in |
 | Chat and research jobs, reports and status events | 401 | 403 | [Requires a processing policy](../intelligence/README.md) |
 | Watches and in-app notifications | 401 | 403 | [Available](#watches-and-notifications) |
 
 The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
+
+## Remove a History Item
+
+Apply [023](../../database/023_history.sql). Use the request ID from the [private export](#private-account-export) or the job response. Send `DELETE /api/v1/history/{id}` with the session cookie and CSRF token within five minutes of signing in. The account can be free and research processing can be disabled. A successful request returns 204. A missing, previously removed or unrelated item returns 404.
+
+This removes one structured request, its events and report. It also stops unfinished work. A separate refresh keeps its own copy. A response already read by a client cannot be recalled. To stop work while keeping its history, use `DELETE /api/v1/research/{id}` instead.
+
+Removing a request releases an unsent reservation. A possible charge stays open for reconciliation. The original request date in UTC determines the quota period. Each [research worker](../intelligence/README.md) poll clears up to 100 unlocked charge links from earlier months. An account-specific key hash prevents a new charge on replay until account deletion. Use a new key for an intentional new request.
 
 ## Private Account Export
 

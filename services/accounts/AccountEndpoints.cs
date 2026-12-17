@@ -23,6 +23,7 @@ internal static class AccountEndpoints
         var member = Protected();
         Membership.Map(app, member);
         member.MapPost("/export", Export);
+        member.MapDelete("/history/{id}", RemoveRequest);
         member.MapGet("/me", (HttpContext http, AccountSession session, IAntiforgery csrf) => Results.Ok(new
         {
             plan = session.Premium ? "premium" : "free",
@@ -66,6 +67,20 @@ internal static class AccountEndpoints
         if (status != 200) return Results.Problem(statusCode: status);
         http.Response.Headers.ContentDisposition = "attachment; filename=account.json";
         return Results.Content(result.GetString(1), "application/json");
+    }
+
+    private static async Task<IResult> RemoveRequest(string id, HttpContext http, AccountSession session, CancellationToken cancel)
+    {
+        // The UUID parser also accepts surrounding whitespace and legacy numeric prefixes.
+        if (http.Request.QueryString.HasValue || id.Length != 36 ||
+            id.AsSpan().ContainsAnyExcept("0123456789abcdefABCDEF-".AsSpan()) ||
+            !Guid.TryParseExact(id, "D", out var job) || job == Guid.Empty)
+            return Results.Problem(statusCode: 422);
+        await using var cmd = new NpgsqlCommand("SELECT accounts.remove_request($1,$2)", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        cmd.Parameters.AddWithValue(job);
+        var status = (int)(await cmd.ExecuteScalarAsync(cancel))!;
+        return status == 204 ? Results.NoContent() : Results.Problem(statusCode: status);
     }
 
     private static async Task<IResult> List(AccountSession session, CancellationToken cancel)
