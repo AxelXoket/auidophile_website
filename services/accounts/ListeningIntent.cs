@@ -12,6 +12,11 @@ internal static class ListeningIntent
         ["comfort"] = ["comfortable", "comfort", "rahat", "konfor"],
         ["isolation"] = ["isolation", "noise", "anc", "yalıtım"],
         ["wireless"] = ["wireless", "bluetooth", "kablosuz"],
+        ["weight"] = ["weight", "mass", "ağırlık", "ağırlığı"],
+        ["driver"] = ["driver", "sürücü"],
+        ["enclosure"] = ["enclosure", "gövde"],
+        ["impedance"] = ["impedance", "empedans"],
+        ["sensitivity"] = ["sensitivity", "hassasiyet"],
         ["price"] = ["price", "cost", "fiyat", "indirim", "deal"],
         ["measurement"] = ["measurement", "measurements", "ölçüm", "ölçümler"],
         ["compare"] = ["compare", "versus", "vs", "kıyasla", "karşılaştır"]

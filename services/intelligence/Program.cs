@@ -54,12 +54,26 @@ public sealed class LocalResearch : IResearchProvider
     public Task<ProviderReply> Run(ResearchTask task, Variant[] variants, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        return Task.FromResult(new ProviderReply("Completed", 0, Explain(task, variants)));
+    }
+
+    internal static ResearchReport Explain(ResearchTask task, Variant[] variants)
+    {
         bool wireless = task.Intent.Topics.Contains("wireless");
+        bool limited = task.Intent.Maximum != null;
         var selected = variants.Where(v => !wireless || v.Form == "wireless-in-ear")
-            .Take(5).Select(v => new CatalogChoice(v.Id, wireless ? "wireless" : "catalog")).ToArray();
-        var answer = task.Intent.Maximum != null
-            ? new ResearchReport(task.Intent.Lang, [], ["price"])
-            : new ResearchReport(task.Intent.Lang, selected, ["evidence"]);
-        return Task.FromResult(new ProviderReply("Completed", 0, answer));
+            .Take(5).Select(v => new CatalogChoice(v.Id, limited ? "within-budget" :
+                wireless ? "wireless" : task.Intent.VariantIds.Contains(v.Id) ? "reference" : "catalog")).ToArray();
+        var gaps = new List<string>();
+        if (selected.Length == 0) gaps.Add(limited ? "price" : "availability");
+        else
+        {
+            if (task.Intent.Topics.Any(t => t is "bass" or "vocals" or "treble" or "comfort" or "isolation"))
+                gaps.Add("preferences");
+            if (task.Intent.Topics.Contains("measurement")) gaps.Add("measurement");
+            if (task.Intent.Topics.Contains("price") && task.Intent.Destination == null) gaps.Add("price");
+            if (task.Intent.Topics.Length == 0) gaps.Add("evidence");
+        }
+        return new ResearchReport(task.Intent.Lang, selected, [.. gaps]);
     }
 }

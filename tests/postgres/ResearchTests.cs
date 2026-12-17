@@ -119,7 +119,8 @@ public sealed partial class CatalogTests
         public async Task<ProviderReply> Run(ResearchTask task, Variant[] variants, CancellationToken ct)
         {
             Calls++;
-            Assert.Equal("s12-pro", Assert.Single(variants).Id);
+            if (result=="ignored-limit") Assert.Empty(variants);
+            else Assert.Equal("s12-pro", Assert.Single(variants).Id);
             Assert.Equal(new[] { "bass", "comfort", "compare" }, task.Intent.Topics);
             if (pause != null) await pause();
             var choice = new CatalogChoice(result == "invented" ? "ghost" : "s12-pro",

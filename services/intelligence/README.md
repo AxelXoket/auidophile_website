@@ -1,6 +1,30 @@
 # Research jobs
 
-The [account API](../../contracts/accounts-api.yaml) accepts Premium requests. A separate process reads jobs from PostgreSQL. The local provider can filter published variants for wireless headphones and report missing evidence. It makes no model, search, or payment requests. It cannot establish affordability or give a listening assessment.
+The [account API](../../contracts/accounts-api.yaml) accepts Premium requests. A separate process reads jobs from PostgreSQL. The local provider uses verified catalog data. It makes no external model, search or payment requests.
+
+## Catalog Evidence
+
+Apply migration [013](../../database/013_advice.sql) before starting the updated worker. Drain existing jobs first. Earlier reports lack an evidence fingerprint and stay hidden. The service checks the current shortlist at dispatch, completion and read time. A changed fingerprint hides the report. Resubmit with a new key to request fresh results.
+
+Wireless and budget requirements apply before the 40-product shortlist. A budget only accepts a fresh, in-stock, confirmed offer with price, shipping and tax for the requested market, destination and currency. The cheapest eligible total wins, with product ID breaking ties. No currency conversion is implied. A match at exactly the maximum qualifies.
+
+Request weight, driver, enclosure, sensitivity or impedance to see current findings with source links. Each scalar or category needs independent agreement and permission for search and summarization. Product details and offers are attached when reading the report. Only the account API can show a matching wireless product from the current collection. Personal collections never enter a model request.
+
+The [evidence tests](../../tests/postgres/AdviceTests.cs) use synthetic offers, two accounts and expiring grants. No listening score, comfort rating or upgrade benefit is inferred from specifications.
+
+## Model Boundary
+
+The command line starts only the local worker. The [OpenRouter adapter](OpenRouterProvider.cs) has no default region, model, approval or API key. The [protocol tests](../../tests/postgres/RouterTests.cs) use an in-memory HTTP handler. They do not establish that a real provider satisfies regional restrictions or respects a spending limit.
+
+An external route needs a dated review of the model, complete [endpoint inventory](https://openrouter.ai/docs/guides/routing/provider-selection#targeting-specific-provider-endpoints), regional processing, schema support and retention. A provider name, base slug or ambiguous prefix cannot select a route. The reviewed slug must occur once, with no more specific endpoint below it. The response provider label cannot attest to the endpoint used.
+
+Before activation, verify the account spending limit, key fingerprint, shared routing and the effective workspace or key [region restriction](https://openrouter.ai/docs/guides/features/sovereign-ai#enforcing-in-region-routing-with-guardrails). This adapter rejects BYOK. Any future BYOK deployment needs its own region review. Recheck the full inventory and the prompt token bound for this model and request shape whenever they change. The adapter checks a supplied review, not live account settings. No real account has been approved.
+
+The [unit price filters](https://openrouter.ai/docs/guides/routing/provider-selection#max-price) use dollars per million input and output tokens and allow no fixed request fee. The reviewed prompt bound and 128 output tokens must fit the reservation. Neither these filters nor the reservation guarantee the final invoice.
+
+Both independent feeds must allow summaries and transfer. Manually listed products alone do not qualify. The request contains only numbered slots and headphone types. The model can select slots. The server resolves product IDs, totals, facts and reasons.
+
+The adapter restricts the provider, requests strict output, disables fallback, rejects redirects and caps the response at 64 KiB. A known charge survives an invalid answer. Unconfirmed charges require reconciliation. Review [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection), [retention exceptions](https://openrouter.ai/docs/guides/features/zdr), [regional coverage](https://openrouter.ai/docs/guides/features/sovereign-ai) and [usage accounting](https://openrouter.ai/docs/guides/guides/usage-accounting) before enabling any external use. A ZDR request alone does not exclude safety retention or cover external search tools.
 
 ## Run a local check
 
@@ -35,5 +59,7 @@ Read the URL in `Location` to get job status, cost status and any current report
 ## Cost and recovery
 
 The job and reservation share one transaction. The policy sets per-operation ceilings, daily and monthly limits in UTC, and a concurrent job limit per account. Amounts are integer millionths of a US dollar. A 429 response carries a retry delay. A reservation records a budget allocation without initiating payment.
+
+The worker and database both require a known charge between zero and the reserved amount before a valid report can be published. A missing or excessive charge leaves the job without a report and the reservation open for reconciliation. Reconciliation cannot publish a rejected report.
 
 A worker holds a 90-second lease and has a 60-second provider deadline. Before dispatch, expired work can be claimed again up to three total attempts within 30 minutes. After dispatch, a lost response stops automatic delivery. Cancelling an active job can still leave an unresolved charge. The billing role can read `billing.unresolved` and call `billing.reconcile(job_id, confirmed_micros)` after independently verifying the amount. Zero releases the reservation. A second reconciliation returns false. The billing role cannot read account questions or reports.

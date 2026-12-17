@@ -14,7 +14,8 @@ public interface IResearchProvider
 
 public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider provider)
 {
-    private sealed record Context(long Rights, long Version, Variant[] Variants);
+    private sealed record Context(long Rights, long Version, Variant[] Variants, string Proof, bool Missing,
+        string Route, long Ceiling, string Operation, ResearchIntent Intent);
 
     public async Task<ResearchTask?> Claim(CancellationToken ct)
     {
@@ -45,13 +46,16 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         await using var context = Command("SELECT research.context($1,$2)::text", task);
         if (await context.ExecuteScalarAsync(ct) is not string raw) return "stale";
         var snapshot = JsonSerializer.Deserialize<Context>(raw, ResearchJson.Options)!;
-        if (snapshot.Variants.Length == 0 ||
-            task.Intent.VariantIds.Except(snapshot.Variants.Select(x => x.Id)).Any())
+        if (snapshot.Route!=provider.Route) return "stale";
+        task=task with { CeilingMicros=snapshot.Ceiling, Operation=snapshot.Operation, Intent=snapshot.Intent };
+        if (snapshot.Missing || provider.Route!="local" &&
+            (provider is not OpenRouterProvider router || !router.Allows(task.CeilingMicros,snapshot.Variants)))
             return await Finish(task, new("Failed", 0, null), ct);
 
-        await using var send = Command("SELECT research.dispatch($1,$2,$3,$4)", task);
+        await using var send = Command("SELECT research.dispatch($1,$2,$3,$4,$5)", task);
         send.Parameters.AddWithValue(snapshot.Rights);
         send.Parameters.AddWithValue(snapshot.Version);
+        send.Parameters.AddWithValue(snapshot.Proof);
         if (await send.ExecuteScalarAsync(ct) is not true) return "stale";
 
         ProviderReply result;
@@ -59,11 +63,8 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
         try
         {
-            result = await provider.Run(task, snapshot.Variants, deadline.Token).WaitAsync(deadline.Token);
-            if (result.Outcome is not ("Completed" or "Failed" or "Interrupted") ||
-                result.SpentMicros < 0 || result.SpentMicros > task.CeilingMicros ||
-                result.Outcome == "Completed" && !Valid(task, snapshot.Variants, result.Report))
-                result = new("Failed", result.SpentMicros >= 0 ? result.SpentMicros : null, null);
+            var reply = await provider.Run(task, snapshot.Variants, deadline.Token).WaitAsync(deadline.Token);
+            result = ValidateReply(task, snapshot.Variants, reply);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or HttpRequestException
             or TimeoutException or JsonException)
@@ -75,12 +76,24 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         return await Finish(task, result, final.Token);
     }
 
+    internal static ProviderReply ValidateReply(ResearchTask task, Variant[] products, ProviderReply reply)
+    {
+        if (reply.Outcome is not ("Completed" or "Failed" or "Interrupted") ||
+            reply.SpentMicros < 0 || reply.SpentMicros > task.CeilingMicros ||
+            reply.Outcome == "Completed" && (reply.SpentMicros == null || !Valid(task, products, reply.Report)))
+            return new("Failed", reply.SpentMicros >= 0 ? reply.SpentMicros : null, null);
+        return reply.Outcome == "Completed" ? reply : reply with { Report = null };
+    }
+
     private static bool Valid(ResearchTask task, Variant[] products, ResearchReport? answer) =>
         answer is { Choices.Length: <= 5, Gaps.Length: <= 12 } && answer.Lang == task.Intent.Lang &&
         (answer.Choices.Length > 0 || answer.Gaps.Length > 0) &&
-        (task.Intent.Maximum == null || answer.Choices.Length == 0 && answer.Gaps.Contains("price")) &&
-        answer.Choices.All(c => c != null && products.Any(p => p.Id == c.VariantId && (c.Reason switch
+        (task.Intent.Maximum == null || (answer.Choices.Length == 0 ? answer.Gaps.Contains("price")
+            : answer.Choices.All(c => c?.Reason == "within-budget"))) &&
+        answer.Choices.All(c => c != null && products.Any(p => p.Id == c.VariantId &&
+            (!task.Intent.Topics.Contains("wireless") || p.Form == "wireless-in-ear") && (c.Reason switch
         {
+            "within-budget" => task.Intent.Maximum != null && task.Intent.Destination != null,
             "catalog" => true,
             "reference" => task.Intent.VariantIds.Contains(c.VariantId),
             "wireless" => p.Form == "wireless-in-ear",
