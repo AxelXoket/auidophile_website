@@ -1,4 +1,4 @@
-# Audiophile repository rules
+# The Audiophile Catalog repository rules
 
 - Write repository and GitHub prose in English. This includes README files, documentation, descriptions, workflow messages, code comments, logs, test names, issues, pull requests, release notes, and new commit titles and bodies. Preserve product localization, source names, and literal catalog data.
 - Follow the root README structure used in [Elysium](https://github.com/AxelXoket/Elysium/blob/master/README.md) and [Wisteria](https://github.com/AxelXoket/Wisteria/blob/main/README.md). Open with the project title, a one-line tagline, a divider, and a short overview. Organize the current features, architecture, setup, repository layout, verification, and limitations in that order. Use the `$audiophile-public-content` skill for the full layout and review.

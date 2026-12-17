@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Headphone catalog
+  title: The Audiophile Catalog
   version: 1.5.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:

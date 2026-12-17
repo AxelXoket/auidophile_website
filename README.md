@@ -1,9 +1,9 @@
-<h1 align="center">Audiophile</h1>
+<h1 align="center">The Audiophile Catalog</h1>
 <p align="center"><strong>A headphone catalog for verified products and offers</strong></p>
 
 ---
 
-Audiophile verifies headphone listings against manufacturer and independent sources, then publishes matching models and current offers. The local demo uses synthetic listings. The account service stores personal headphone collections separately from the public catalog.
+The Audiophile Catalog verifies headphone listings against manufacturer and independent sources, then publishes matching models and current offers. The local demo uses synthetic listings. The account service stores personal headphone collections separately from the public catalog.
 
 ## Features
 

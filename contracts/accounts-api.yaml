@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Accounts and private collections
+  title: The Audiophile Catalog Accounts API
   version: 1.11.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
