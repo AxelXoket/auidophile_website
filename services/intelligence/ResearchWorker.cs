@@ -5,7 +5,10 @@ using NpgsqlTypes;
 
 namespace Catalog.Intelligence;
 
-public sealed record ProviderReply(string Outcome, long? SpentMicros, ResearchReport? Report);
+public sealed record ProviderReply(string Outcome, long? SpentMicros, ResearchReport? Report)
+{
+    internal string[]? Links { get; init; }
+}
 public interface IResearchProvider
 {
     string Route { get; }
@@ -53,10 +56,24 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
              provider is not OpenRouterProvider router || !router.Allows(task.CeilingMicros,snapshot.Variants)))
             return await Finish(task, new("Failed", 0, null), ct);
 
-        await using var send = Command("SELECT research.dispatch($1,$2,$3,$4,$5)", task);
+        var discovery=provider as OpenRouterProvider;
+        SearchScope? scope=null;
+        if (discovery?.NeedsLookup(task)==true)
+        {
+            await using var lookup=Command("SELECT research.lookup($1,$2)::text",task);
+            if (await lookup.ExecuteScalarAsync(ct) is string source)
+            {
+                scope=JsonSerializer.Deserialize<SearchScope>(source,ResearchJson.Options);
+                if (scope==null || !discovery.AllowsLookup(task,snapshot.Variants,scope))
+                    return await Finish(task,new("Failed",0,null),ct);
+            }
+        }
+        await using var send = Command(scope==null ? "SELECT research.dispatch($1,$2,$3,$4,$5)"
+            : "SELECT research.dispatch_lookup($1,$2,$3,$4,$5,$6)", task);
         send.Parameters.AddWithValue(snapshot.Rights);
         send.Parameters.AddWithValue(snapshot.Version);
         send.Parameters.AddWithValue(snapshot.Proof);
+        if (scope!=null) send.Parameters.AddWithValue(scope.Key);
         if (await send.ExecuteScalarAsync(ct) is not true) return "stale";
 
         ProviderReply result;
@@ -65,7 +82,9 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         try
         {
             var input = task with { Intent = task.Intent with { Preferences = null } };
-            var reply = await provider.Run(input, snapshot.Variants, deadline.Token).WaitAsync(deadline.Token);
+            var pending = scope==null ? provider.Run(input,snapshot.Variants,deadline.Token)
+                : discovery!.Send(input,snapshot.Variants,scope,deadline.Token);
+            var reply = await pending.WaitAsync(deadline.Token);
             result = ValidateReply(task, snapshot.Variants, reply);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or HttpRequestException
@@ -75,7 +94,7 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         }
         // A cancellation after dispatch must not cause the next worker to send again.
         using var final = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        return await Finish(task, result, final.Token);
+        return await Finish(task, result, final.Token,scope!=null);
     }
 
     internal static ProviderReply ValidateReply(ResearchTask task, Variant[] products, ProviderReply reply)
@@ -106,13 +125,15 @@ public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider prov
         answer.Choices.Select(c => c.VariantId).Distinct().Count() == answer.Choices.Length &&
         answer.Gaps.All(g => g is "price" or "measurement" or "evidence" or "availability" or "preferences");
 
-    private async Task<string> Finish(ResearchTask task, ProviderReply reply, CancellationToken ct)
+    private async Task<string> Finish(ResearchTask task, ProviderReply reply, CancellationToken ct, bool lookup=false)
     {
-        await using var cmd = Command("SELECT research.finish($1,$2,$3,$4,$5)", task);
+        await using var cmd = Command(lookup ? "SELECT research.finish_lookup($1,$2,$3,$4,$5,$6)"
+            : "SELECT research.finish($1,$2,$3,$4,$5)", task);
         cmd.Parameters.AddWithValue(reply.Outcome);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Bigint, (object?)reply.SpentMicros ?? DBNull.Value);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, reply.Report == null ? DBNull.Value :
             JsonSerializer.Serialize(reply.Report, ResearchJson.Options));
+        if (lookup) cmd.Parameters.AddWithValue(reply.Links ?? Array.Empty<string>());
         return await cmd.ExecuteScalarAsync(ct) is true ? "processed" : "stale";
     }
 }

@@ -28,6 +28,21 @@ With the rights connection, inspect `rights.pending_opinion`. Confirm the source
 
 Public [references](../public-api/README.md#database-reads) and [private reports](../intelligence/README.md#review-evidence) recheck rights. A change to the source or field grant version removes its observations. Natural expiry hides documents before the [retention worker](../../worker/README.md#field-retention) removes them. The maximum observation age is 365 days. A shorter grant wins.
 
+## Document Review
+
+With [020](../../database/020_discovery.sql), the `catalog_checks` role can inspect up to 100 pending entries in expiry order. Each ticket covers one variant and one specification. Review the documents separately under the applicable licenses. Only approved HTTPS hosts with a numeric document ID under `/support/` or `/manuals/` qualify. The [search worker](../intelligence/README.md#document-discovery) does not fetch documents.
+
+```sql
+SELECT ticket, id, topic, urls, expires_at FROM projection.search_inbox();
+SELECT projection.close_search($1);
+```
+
+Bind the reviewed ticket UUID to `$1`. A false result means the ticket is no longer open or has changed. Read the queue again. Closing a ticket never publishes a fact. Use the separate [evidence process](#evidence-and-revisions) to submit and verify observations.
+
+Each ticket shows the first pending link per source in arrival order. A later link for the same source waits behind it. Closing removes only the visible links, keeps their digests to suppress repeats and issues the next ticket in the same transaction. No new search is needed. A repeated response leaves the visible ticket unchanged.
+
+A scope can hold up to 64 reviewed and pending documents combined. The queue accepts new links in order until the remaining slots fill. A changed scope starts a new set. Permission or document changes hide stale entries, including waiting links. Grant revisions remove affected entries immediately. Expired records share the [cleanup limit](../../worker/README.md#field-retention).
+
 ## Device Compatibility
 
 Apply [019](../../database/019_compatibility.sql) and bind the exact product and hardware revision as in [field verification](#evidence-and-revisions). Use `rights.set_field` for each licensed feature, for example `compat-anc`. Both the source and feature grants must allow reading, storage and commercial use. Public evidence also requires display rights. A grant for a technical specification or review does not cover device checks.

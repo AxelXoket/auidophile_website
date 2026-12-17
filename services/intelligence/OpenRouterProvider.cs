@@ -24,17 +24,20 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
     private readonly RouterApproval approval;
     private readonly TimeProvider time;
     private readonly string token;
+    private readonly SearchApproval? search;
     public string Route => "openrouter";
 
     public OpenRouterProvider(RouterApproval approval, string token) : this(approval, token, TimeProvider.System,
         new SocketsHttpHandler { AllowAutoRedirect=false, UseCookies=false, UseProxy=false,
             ConnectTimeout=TimeSpan.FromSeconds(5), PooledConnectionLifetime=TimeSpan.FromMinutes(5) }) { }
 
-    internal OpenRouterProvider(RouterApproval approval, string token, TimeProvider time, HttpMessageHandler handler)
+    internal OpenRouterProvider(RouterApproval approval, string token, TimeProvider time, HttpMessageHandler handler,
+        SearchApproval? search = null)
     {
         this.approval = approval.Controls?.Endpoints is { } entries
             ? approval with { Controls=approval.Controls with { Endpoints=[.. entries] } } : approval;
         this.time = time;
+        this.search = search;
         this.token = token;
         http = new HttpClient(handler) { Timeout=TimeSpan.FromSeconds(55), MaxResponseContentBufferSize=65536 };
     }
@@ -55,13 +58,13 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
             !control.Endpoints.Any(s=>s.StartsWith(approval.Endpoint+"/",StringComparison.OrdinalIgnoreCase));
     }
 
-    private bool ReviewedPrice()
+    private bool ReviewedPrice(long additionalMicros = 0)
     {
         var limit=approval.Controls;
         // USD per million tokens equals microdollars per token. Reject any fixed request fee.
         return limit.AccountLimitMicros>=approval.MaximumMicros && limit.PromptTokenBound is > 0 and <= 1000000 &&
             limit.PromptPerMillion is > 0 and <= 1000000 && limit.CompletionPerMillion is > 0 and <= 1000000 &&
-            decimal.Ceiling(limit.PromptPerMillion*limit.PromptTokenBound +
+            additionalMicros>=0 && decimal.Ceiling(additionalMicros+limit.PromptPerMillion*limit.PromptTokenBound +
                 limit.CompletionPerMillion*CompletionLimit)<=approval.MaximumMicros;
     }
 
@@ -78,21 +81,29 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
             products.All(p => p.Form is "wireless-in-ear" or "in-ear" or "over-ear" or "on-ear");
     }
 
-    private byte[] Payload(Variant[] products)
+    internal bool NeedsLookup(ResearchTask task) => search!=null && SearchScope.Requested(task);
+
+    internal bool AllowsLookup(ResearchTask task, Variant[] products, SearchScope scope) =>
+        search!=null && products.Length==1 && Allows(task.CeilingMicros,products) &&
+        ReviewedPrice(search.SearchMicros) && scope.Approved(search,task,products[0],
+            approval.Region,time.GetUtcNow().AddSeconds(60));
+
+    private byte[] Payload(Variant[] products, SearchScope? scope)
     {
-        // No identity, user text, model name, URL, budget or source prose crosses this boundary.
-        string options=JsonSerializer.Serialize(products.Select((p,i)=>new { slot=i, form=p.Form }));
-        return JsonSerializer.SerializeToUtf8Bytes(new
+        string options=scope==null
+            ? JsonSerializer.Serialize(products.Select((p,i)=>new { slot=i, form=p.Form }))
+            : $"{products[0].Brand} {products[0].Model} {scope.Topic}";
+        var body=JsonSerializer.SerializeToNode(new
         {
             model=approval.Model, stream=false, max_tokens=CompletionLimit,
             provider=new { only=new[] {approval.Endpoint}, allow_fallbacks=false, require_parameters=true,
                 data_collection="deny", zdr=true, max_price=new { prompt=approval.Controls.PromptPerMillion,
                     completion=approval.Controls.CompletionPerMillion, request=0 } },
-            messages=new[]
+            messages=scope==null ? new[]
             {
                 new { role="system",content="Select up to five options. Prefer distinct forms and preserve the given order within a form. Return only slot numbers." },
                 new { role="user",content=options }
-            },
+            } : [new { role="user",content=options }],
             response_format=new
             {
                 type="json_schema",
@@ -106,7 +117,9 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
                     }
                 }
             }
-        });
+        })!;
+        if (scope!=null) body["plugins"]=JsonSerializer.SerializeToNode(new[] { scope.Plugin() });
+        return JsonSerializer.SerializeToUtf8Bytes(body);
     }
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -121,13 +134,17 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
         return (long)decimal.Ceiling(amount * 1000000m);
     }
 
-    public async Task<ProviderReply> Run(ResearchTask task, Variant[] variants, CancellationToken ct)
+    public Task<ProviderReply> Run(ResearchTask task, Variant[] variants, CancellationToken ct) =>
+        Send(task,variants,null,ct);
+
+    internal async Task<ProviderReply> Send(ResearchTask task, Variant[] variants, SearchScope? scope, CancellationToken ct)
     {
-        if (task.Intent.Preferences != null || !Allows(task.CeilingMicros, variants)) return new("Failed",0,null);
+        if (task.Intent.Preferences != null || (scope==null ? !Allows(task.CeilingMicros, variants)
+            : !AllowsLookup(task,variants,scope))) return new("Failed",0,null);
         using var request = new HttpRequestMessage(HttpMethod.Post,
             $"https://{approval.Region}.openrouter.ai/api/v1/chat/completions");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",token);
-        request.Content = new ByteArrayContent(Payload(variants));
+        request.Content = new ByteArrayContent(Payload(variants,scope));
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var response = await http.SendAsync(request,HttpCompletionOption.ResponseContentRead,ct);
         if (response.Content.Headers.ContentType?.MediaType!="application/json") return new("Interrupted",null,null);
@@ -157,7 +174,11 @@ public sealed class OpenRouterProvider : IResearchProvider, IDisposable
             if (slots is not { Length: > 0 and <= 5 } || slots.Any(i=>i<0 || i>=variants.Length) ||
                 slots.Distinct().Count()!=slots.Length) return rejected;
             var picks=slots.Select(i=>variants[i]).ToArray();
-            return new("Completed",spent,LocalResearch.Explain(task,picks));
+            var report=LocalResearch.Explain(task,picks);
+            if (scope==null) return new("Completed",spent,report);
+            if (spent<search!.SearchMicros) return rejected;
+            return new ProviderReply("Completed",spent,report with { Gaps=["evidence"] })
+                { Links=scope.References(message) };
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
         {

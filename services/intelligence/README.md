@@ -71,9 +71,21 @@ Before activation, verify the account spending limit, key fingerprint, shared ro
 
 The [unit price filters](https://openrouter.ai/docs/guides/routing/provider-selection#max-price) use dollars per million input and output tokens and allow no fixed request fee. The reviewed prompt bound and 128 output tokens must fit the reservation. Neither these filters nor the reservation guarantee the final invoice.
 
-Both independent feeds must allow summaries and transfer. Manually listed products alone do not qualify. The request contains only numbered slots and headphone types. The model can select slots. The server resolves product IDs, totals, facts and reasons.
+Both independent feeds must allow summaries and transfer. Manually listed products alone do not qualify. Ordinary selection sends only numbered slots and headphone types. The model can select slots. The server resolves product IDs, totals, facts and reasons.
 
 The adapter restricts the provider, requests strict output, disables fallback, rejects redirects and caps the response at 64 KiB. A known charge survives an invalid answer. Unconfirmed charges require reconciliation. Review [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection), [retention exceptions](https://openrouter.ai/docs/guides/features/zdr), [regional coverage](https://openrouter.ai/docs/guides/features/sovereign-ai) and [usage accounting](https://openrouter.ai/docs/guides/guides/usage-accounting) before enabling any external use. A ZDR request alone does not exclude safety retention or cover external search tools.
+
+## Document Discovery
+
+Apply [020](../../database/020_discovery.sql) before using the updated research worker. The [search adapter](WebDiscovery.cs) is available only through the internal test constructor. The command line never runs a web search. The [tests](../../tests/postgres/DiscoveryTests.cs) use synthetic documents and a local HTTP handler.
+
+A Premium research job can request one missing specification for one verified variant without personal preferences. The supported topics are weight, driver, enclosure, impedance and sensitivity. Two independent sources must agree on the product. Each needs current identity and field grants for display, storage, commercial use, search, summaries and transfer. The worker checks the hardware revision, document versions, hosts and remaining permission window again at dispatch. Without a search scope the ordinary selection rules still apply. A mismatched approval blocks the request.
+
+The [web plugin](https://openrouter.ai/docs/guides/features/plugins/web-search) gets one message containing the approved brand, model and topic. No original question, account details, destination or budget enter that message. The request specifies Exa in auto mode, two approved domains and at most two results. The application checks each returned URL independently. It never follows links or uses page text as catalog evidence. The report keeps the evidence gap. See [document review](../publication/README.md#document-review).
+
+Before any live use, verify actual query forwarding, annotation and schema support, processor retention, regional coverage and search pricing separately from model routing. Check the [Business plan and Exa conditions](https://openrouter.ai/business/eu/) for European processing. The test only observes the application request. It cannot confirm what the search processor receives.
+
+The search fee and model token allowance must fit one reservation. [Total usage cost](https://openrouter.ai/docs/cookbook/administration/usage-accounting) already includes inference. An unknown charge or a charge above the ceiling requires reconciliation. The worker checks permissions and membership after waiting for a competing ticket. An expired permission blocks the result while preserving the charge. A late receipt for the dispatched attempt can record the first observed amount after cancellation, lease expiry or account deletion. It cannot reopen the job, publish results or settle an unresolved balance.
 
 ## Run a local check
 
