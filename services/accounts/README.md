@@ -11,6 +11,16 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 
 The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
 
+## Membership Status
+
+The status endpoint returns 503 for legacy dates outside UTC years 0001 through 9999. These dates grant no Premium access. Sign-in and free collections remain available. The migration leaves existing records in place. A later confirmed payment can replace an invalid period.
+
+Apply [021](../../database/021_membership.sql) before starting this account service. Use the session cookie with `GET /api/v1/membership`. The [private response](../../contracts/accounts-api.yaml) contains `plan`, `state`, `cadence` and `paidUntil`. Use `plan` for current access. An account awaiting its first payment can be `pending`. An earlier Premium grant can be `active` without a billing schedule. A scheduled cancellation (`ending`) or renewal issue (`past_due`) keeps only the confirmed paid period. Expiry and revocation block Premium operations.
+
+The [test setup](../../tests/postgres/MembershipTests.cs) binds an account to a random reference through a privileged enrollment operation. Only the test host registers the [signed delivery handler](Membership.cs). There is no checkout or live payment connection. Keep the delivery role separate from the account service and cost reconciliation roles.
+
+The handler checks a signature over the event ID, delivery time and exact body before parsing up to 2,048 bytes. The timestamp must be within five minutes, including after any wait for the account lock. A verified payment can grant up to 32 days for a monthly period or 367 days for a yearly period. Both limits use elapsed time in UTC. Only explicit revocation can end existing access early. The database ignores older revisions, remembers accepted event IDs and rejects conflicting reuse. Account deletion removes the reference and receipts. No card data, request body or signature is stored.
+
 ## Watches and Notifications
 
 Apply [012](../../database/012_alerts.sql) and run the [notification worker](../../worker/README.md#in-app-notifications) using a separate database role. The account service accepts up to 100 watches per Premium member. Use the session cookie and the CSRF token from `GET /api/v1/me` for writes. Example body for `POST /api/v1/watchlist` follows.

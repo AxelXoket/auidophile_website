@@ -17,6 +17,7 @@ internal static class AccountEndpoints
         }
 
         var member = Protected();
+        Membership.Map(app, member);
         member.MapGet("/me", (HttpContext http, AccountSession session, IAntiforgery csrf) => Results.Ok(new
         {
             plan = session.Premium ? "premium" : "free",

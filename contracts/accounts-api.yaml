@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.8.0
+  version: 1.9.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -205,6 +205,17 @@ paths:
       responses:
         '302': { description: Set the session cookie and return to /api/v1/me. }
         '202': { $ref: '#/components/responses/SecondFactor' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/membership:
+    get:
+      operationId: readSubscriptionStatus
+      responses:
+        '200':
+          description: Current access and the latest subscription state. The response is private and cannot be cached.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubscriptionStatus' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/me:
@@ -953,6 +964,15 @@ components:
           required: [state]
           properties:
             state: { enum: [Created, Authorized, Queued, Running, Completed, Failed, Interrupted, Cancelled] }
+    SubscriptionStatus:
+      type: object
+      additionalProperties: false
+      required: [plan, state, cadence, paidUntil]
+      properties:
+        plan: { type: string, enum: [free, premium] }
+        state: { type: string, enum: [none, pending, active, paid, ending, past_due, expired, revoked] }
+        cadence: { enum: [monthly, yearly, null] }
+        paidUntil: { type: [string, 'null'], format: date-time }
     Membership:
       type: object
       additionalProperties: false
