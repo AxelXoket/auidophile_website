@@ -28,6 +28,18 @@ With the rights connection, inspect `rights.pending_opinion`. Confirm the source
 
 Public [references](../public-api/README.md#database-reads) and [private reports](../intelligence/README.md#review-evidence) recheck rights. A change to the source or field grant version removes its observations. Natural expiry hides documents before the [retention worker](../../worker/README.md#field-retention) removes them. The maximum observation age is 365 days. A shorter grant wins.
 
+## Device Compatibility
+
+Apply [019](../../database/019_compatibility.sql) and bind the exact product and hardware revision as in [field verification](#evidence-and-revisions). Use `rights.set_field` for each licensed feature, for example `compat-anc`. Both the source and feature grants must allow reading, storage and commercial use. Public evidence also requires display rights. A grant for a technical specification or review does not cover device checks.
+
+The [compatibility command](../../worker/README.md#device-intake) accepts observations from a trusted collector. Inspect `rights.compatibility_checks` with the separate rights connection. Compare the digest against the original document bytes. Verify the source, root, revision, URL, time, feature, outcome and every [test condition](../public-api/README.md#device-support). Reject entries with missing prerequisites, copied observations or conditional behavior the setup cannot represent.
+
+- Use `rights.decide_compatibility(key, digest, true)` to approve one observation. An approved update to the same setup replaces that source's prior result. A pending observation cannot displace an approved result.
+- When a corrected setup replaces a mistaken observation for the same product, hardware, feature and source, pass the previous key and digest as the fourth and fifth arguments. Both changes commit together. Resolve newer pending edits and existing destination results first. A separate test on another device or software version needs no replacement arguments.
+- Use `rights.decide_compatibility(key, digest, false)` to discard a proposal or withdraw a published observation. Withdraw affected entries separately if a correction changes the product or feature. Check the returned boolean for every decision.
+
+Sequence and observation time must both advance per source, variant, hardware version, feature and setup. Grant revisions remove affected records. The replay check keeps only a stream hash, sequence and observation time. Reads stop at the earlier of grant expiry and 365 days from observation. The [expiry worker](../../worker/README.md#field-retention) removes expired records in the shared cleanup batch.
+
 ## Catalog Checks
 
 Apply [014](../../database/014_catalog_checks.sql) and use a separate login with only `catalog_checks` membership. Read pending topics through `projection.pending_checks`. The queue contains a product ID, hardware version, topic, UTC date and decision. Repeated messages cannot add votes or supply evidence.

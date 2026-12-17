@@ -10,6 +10,20 @@ Use the publication connection with `catalog_projection` membership and migratio
 
 Apply [015](../database/015_opinions.sql) and set `CATALOG_DATABASE` to the publication connection. Pipe one UTF-8 JSON [OpinionEvent](../contracts/Evidence.cs) to `dotnet run --project worker --no-restore -- opinion`. Use the exact property names and an observation timestamp with a UTC offset. Input is limited to 16 KiB and 15 seconds. The worker accepts a classified record from a trusted collector. It never fetches the link. A successful insert prints `pending`. A duplicate, invalid record or expired grant cannot publish a document. Follow the [review procedure](../services/publication/README.md#review-documents) with a separate rights connection. The existing expiry process also handles review documents.
 
+## Device Intake
+
+Set `CATALOG_DATABASE` to the publication connection. Pipe one UTF-8 [CompatibilityEvent](../contracts/Evidence.cs) to `dotnet run --project worker --no-restore -- compatibility`. The process accepts up to 16 KiB within 15 seconds. Use the exact property names, a UTC observation time, a lowercase SHA-256 document digest and an approved HTTPS URL. The process never retrieves the URL. A successful submission prints `pending`. Follow the [review procedure](../services/publication/README.md#device-compatibility).
+
+Use the [public contract](../contracts/public-api.yaml) for feature and platform codes. In the example setup below, `Feature` is `anc`. The `Setting` names that exact feature followed by `-enabled` or `-disabled`. A disabled setting cannot confirm support. Only codec and microphone checks use `not-applicable`. For audio sharing, positive evidence requires `le-audio` and `audio-sharing-enabled`. Use `none` for both app fields only when tested without a companion app. Leave unverifiable configurations out.
+
+```json
+{
+  "Platform": "android", "OsVersion": "14.1", "Device": "test-phone",
+  "Firmware": "A12", "Region": "DE", "App": "test-app", "AppVersion": "3.1",
+  "Transport": "le-audio", "Setting": "anc-enabled"
+}
+```
+
 ## Local Verification
 
 Run the [root verification commands](../README.md#verification). The [refresh tests](../tests/postgres/RefreshTests.cs) simulate a manufacturer and shop with local responses. The [worker command tests](../tests/postgres/WorkerTests.cs) run separate processes with temporary PostgreSQL. The expected totals are 515 EUR and 505 EUR, in that order. The server stops at the end of the test.
@@ -36,6 +50,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [016](../database/016_library.sql) | [Research history and refresh](../services/intelligence/README.md#history-and-refresh) |
 | [017](../database/017_decision.sql) | [Decision evidence and measurements](../services/intelligence/README.md#decision-evidence) |
 | [018](../database/018_preferences.sql) | [Private listening preferences](../services/intelligence/README.md#listening-preferences) |
+| [019](../database/019_compatibility.sql) | [Reviewed device support](../services/publication/README.md#device-compatibility) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 

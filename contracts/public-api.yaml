@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Headphone catalog
-  version: 1.4.0
+  version: 1.5.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -335,6 +335,71 @@ components:
     Products:
       type: array
       items: { $ref: '#/components/schemas/Product' }
+    SourceProof:
+      type: object
+      required: [source, url, sourceVersion, fieldVersion, license, digest, observedAt, expiresAt]
+      properties:
+        source: { type: string }
+        url: { type: string, format: uri }
+        sourceVersion: { type: integer, minimum: 1 }
+        fieldVersion: { type: integer, minimum: 1 }
+        license: { type: string }
+        digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        observedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    DeviceSetup:
+      description: Exact tested conditions. Versions are opaque strings. The region describes the test setup.
+      type: object
+      additionalProperties: false
+      required: [platform, osVersion, device, firmware, region, app, appVersion, transport, setting]
+      properties:
+        platform: { enum: [ios, ipados, macos, android, windows, linux, chromeos] }
+        osVersion: { $ref: '#/components/schemas/DeviceVersion' }
+        device: { $ref: '#/components/schemas/DeviceCode' }
+        firmware: { $ref: '#/components/schemas/DeviceVersion' }
+        region: { type: string, pattern: '^[A-Z]{2}$' }
+        app: { $ref: '#/components/schemas/DeviceCode' }
+        appVersion: { $ref: '#/components/schemas/DeviceCode' }
+        transport: { enum: [bluetooth-classic, le-audio, usb, analog] }
+        setting: { type: string, pattern: '^(not-applicable|[a-z-]+-(enabled|disabled))$' }
+      if: { properties: { app: { const: none } } }
+      then: { properties: { appVersion: { const: none } } }
+      else: { properties: { appVersion: { $ref: '#/components/schemas/DeviceVersion' } } }
+    DeviceCode:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$'
+    DeviceVersion:
+      allOf:
+        - { $ref: '#/components/schemas/DeviceCode' }
+        - { pattern: '[0-9]' }
+    DeviceSupport:
+      type: object
+      additionalProperties: false
+      required: [variantId, revision, truncated, results]
+      properties:
+        variantId: { type: string }
+        revision: { type: string }
+        truncated: { type: boolean, description: More confirmed setups exist for this variant. }
+        results:
+          type: array
+          minItems: 1
+          maxItems: 24
+          items:
+            type: object
+            additionalProperties: false
+            required: [feature, setup, supported, proofs]
+            properties:
+              feature:
+                enum: [anc, transparency, spatial-audio, head-tracking, audio-sharing, multipoint, aac, aptx, ldac, equalizer, microphone]
+              setup: { $ref: '#/components/schemas/DeviceSetup' }
+              supported:
+                type: boolean
+                description: A negative result applies only to this setup. Missing evidence is unknown.
+              proofs:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items: { $ref: '#/components/schemas/SourceProof' }
     ReviewReference:
       type: object
       additionalProperties: false
@@ -369,6 +434,11 @@ components:
           type: array
           maxItems: 120
           items: { $ref: '#/components/schemas/ReviewReference' }
+        compatibility:
+          description: Reviewed test results on detail and comparison. Null when absent or browsing.
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/DeviceSupport' }
         lowestTotal: { $ref: '#/components/schemas/Amount' }
         photo:
           description: Unmodified approved photograph. Show the credit, source and license with the photo.
@@ -433,18 +503,7 @@ components:
         proofs:
           type: array
           minItems: 1
-          items:
-            type: object
-            required: [source, url, sourceVersion, fieldVersion, license, digest, observedAt, expiresAt]
-            properties:
-              source: { type: string }
-              url: { type: string, format: uri }
-              sourceVersion: { type: integer, minimum: 1 }
-              fieldVersion: { type: integer, minimum: 1 }
-              license: { type: string }
-              digest: { type: string, pattern: '^[a-f0-9]{64}$' }
-              observedAt: { type: string, format: date-time }
-              expiresAt: { type: string, format: date-time }
+          items: { $ref: '#/components/schemas/SourceProof' }
         incompatibleWith:
           type: array
           items:

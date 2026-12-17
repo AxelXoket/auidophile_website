@@ -15,11 +15,11 @@ if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
     return result.Status == "received" ? 0 : 1;
 }
 
-if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify" or "verify" or "opinion"] or
+if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify" or "verify" or "opinion" or "compatibility"] or
     ["collect" or "publish" or "discover" or "expire" or "notify", "--once"]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire, notify, verify, opinion or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire, notify, verify, opinion, compatibility or serve.");
     return 2;
 }
 var settings = new NpgsqlConnectionStringBuilder(connection);
@@ -30,7 +30,7 @@ if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.V
 }
 
 await using var data = NpgsqlDataSource.Create(settings.ConnectionString);
-if (args[0] is "verify" or "opinion")
+if (args[0] is "verify" or "opinion" or "compatibility")
 {
     if (!Console.IsInputRedirected) return 2;
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -43,14 +43,15 @@ if (args[0] is "verify" or "opinion")
         {
             MaxDepth=12, AllowDuplicateProperties=false, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow
         };
-        if (args[0] == "opinion")
+        if (args[0] is "opinion" or "compatibility")
         {
             options.RespectNullableAnnotations = true;
             options.RespectRequiredConstructorParameters = true;
-            var item = JsonSerializer.Deserialize<OpinionEvent>(buffer.AsSpan(0, size), options);
-            if (item is null) return 1;
             await using var db = await data.OpenConnectionAsync(deadline.Token);
-            var id = await PostgresPublisher.RecordOpinionAsync(db, item, deadline.Token);
+            T Read<T>() => JsonSerializer.Deserialize<T>(buffer.AsSpan(0, size), options) ?? throw new JsonException();
+            var id = args[0] == "compatibility"
+                ? await PostgresPublisher.RecordCompatibilityAsync(db, Read<CompatibilityEvent>(), deadline.Token)
+                : await PostgresPublisher.RecordOpinionAsync(db, Read<OpinionEvent>(), deadline.Token);
             Console.WriteLine(id.HasValue ? "pending" : "rejected");
             return id.HasValue ? 0 : 1;
         }

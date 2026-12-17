@@ -17,6 +17,12 @@ Use `limit` from 1 to 50 on product and search pages. The default is 24. Pass th
 
 Repeated values of `brand`, `form`, `driver` or `enclosure` are alternatives. Combine different filters to narrow the results. `maxWeight` uses grams. Field filters require independent evidence and search permission. `maxTotal` requires a confirmed, in-stock offer with all delivered costs in the requested currency. `inStock=true` requires positive stock. `sort=price-asc` places unknown totals last. Filter options come from the entire matching set.
 
+## Device Support
+
+After [019](../../database/019_compatibility.sql), product detail and comparison can include `compatibility`. Each result describes one [reviewed setup](../publication/README.md#device-compatibility). The API returns up to 24 results per product, ordered by the older timestamp in the most recent independent pair. The `truncated` flag indicates additional results. A null value means no confirmed results are shown. Lists and search always return null.
+
+Check the hardware revision, device model, platform, OS version, firmware, test region, companion app and version, transport and feature setting together. The test region is independent of the delivery country. Version codes are exact. A result for `14.1` says nothing about `14.10`. No listener device data is collected. Two approved sources with different roots, hosts and document digests must agree. A conflicting approved observation hides that result until reviewed. A missing result means unknown. Only an explicit negative pair yields `supported: false`.
+
 ## Database Reads
 
 After [015](../../database/015_opinions.sql), detail and comparison responses include `reviews` with approved expert and community links, dates, hardware revision and license. The API selects distinct URLs from up to 120 recent eligible observations per product. A source needs display permission. Browse returns an empty list. These are individual links. [Private research](../intelligence/README.md#review-evidence) applies additional permissions and groups observations.

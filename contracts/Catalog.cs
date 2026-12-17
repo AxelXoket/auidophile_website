@@ -36,6 +36,7 @@ public sealed record Snapshot(long PublicationVersion, long RightsVersion,
 {
     public ImmutableArray<VerifiedField> Fields { get; init; } = [];
     public ImmutableArray<ReviewReference> Reviews { get; init; } = [];
+    public ImmutableArray<DeviceSupport> Compatibility { get; init; } = [];
     public CatalogWindow? Window { get; init; }
 }
 

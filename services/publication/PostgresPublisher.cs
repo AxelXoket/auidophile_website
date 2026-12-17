@@ -7,6 +7,14 @@ namespace Catalog.Publication;
 
 public static class PostgresPublisher
 {
+    public static async Task<Guid?> RecordCompatibilityAsync(NpgsqlConnection connection, CompatibilityEvent entry,
+        CancellationToken cancel)
+    {
+        await using var cmd = new NpgsqlCommand("SELECT projection.submit_compatibility($1)", connection);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(entry));
+        return await cmd.ExecuteScalarAsync(cancel) as Guid?;
+    }
+
     public static async Task<Guid?> RecordOpinionAsync(NpgsqlConnection connection, OpinionEvent entry,
         CancellationToken cancel)
     {

@@ -64,6 +64,16 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
 
     public Product Product(Variant variant) => Product(variant, []);
 
+    private DeviceSupport? Compatibility(string id)
+    {
+        if (search || snapshot.Window != null || snapshot.Compatibility.IsDefaultOrEmpty) return null;
+        var support = snapshot.Compatibility.FirstOrDefault(x => x.VariantId == id);
+        if (support == null) return null;
+        var current = support.Results.Where(x => x.Proofs is [_, _] &&
+            x.Proofs.All(p => p.ObservedAt <= now && now < p.ExpiresAt)).ToArray();
+        return current.Length == 0 ? null : support with { Results = current };
+    }
+
     public Product Product(Variant variant, Variant[] comparison)
     {
         var type = (context.Lang, variant.Form) switch
@@ -79,9 +89,9 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
             photo?.Visible(snapshot, variant, now, search) == true ? photo.Info : null,
             snapshot.Fields.IsDefaultOrEmpty ? [] : Fields(variant, comparison),
             search ? [] : snapshot.Reviews.Where(r => r.VariantId == variant.Id &&
-                r.ObservedAt <= now && now < r.ExpiresAt).ToArray());
+                r.ObservedAt <= now && now < r.ExpiresAt).ToArray(), Compatibility(variant.Id));
     }
 }
 
 public sealed record Product(Variant Variant, string FormLabel, decimal? LowestTotal, PhotoInfo? Photo,
-    PublishedField[] Fields, ReviewReference[] Reviews);
+    PublishedField[] Fields, ReviewReference[] Reviews, DeviceSupport? Compatibility);

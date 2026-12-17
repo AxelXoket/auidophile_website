@@ -66,5 +66,12 @@ public sealed record FieldEvent(Variant Variant, long HardwareVersion, FieldValu
 public sealed record OpinionEvent(Variant Variant, long HardwareVersion, string Source, string Category,
     long SourceVersion, long FieldVersion, string Digest, string Url, string Topic, string Setting,
     string Position, DateTimeOffset ObservedAt);
+public sealed record DeviceSetup(string Platform, string OsVersion, string Device, string Firmware,
+    string Region, string App, string AppVersion, string Transport, string Setting);
+public sealed record CompatibilityEvent(Variant Variant, long HardwareVersion, string Source,
+    long SourceVersion, long FieldVersion, long Sequence, string Digest, string Url, DateTimeOffset ObservedAt,
+    string Feature, DeviceSetup Setup, bool Supported);
+public sealed record DeviceFinding(string Feature, DeviceSetup Setup, bool Supported, SourceProof[] Proofs);
+public sealed record DeviceSupport(string VariantId, string Revision, bool Truncated, DeviceFinding[] Results);
 public sealed record ComparisonLimit(string VariantId, string Reason);
 public sealed record PublishedField(FieldValue Value, SourceProof[] Proofs, ComparisonLimit[] IncompatibleWith);
