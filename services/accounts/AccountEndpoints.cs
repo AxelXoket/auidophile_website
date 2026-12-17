@@ -1,6 +1,10 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Npgsql;
+using NpgsqlTypes;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Catalog.Contracts;
 
 namespace Catalog.Accounts;
 
@@ -18,6 +22,7 @@ internal static class AccountEndpoints
 
         var member = Protected();
         Membership.Map(app, member);
+        member.MapPost("/export", Export);
         member.MapGet("/me", (HttpContext http, AccountSession session, IAntiforgery csrf) => Results.Ok(new
         {
             plan = session.Premium ? "premium" : "free",
@@ -35,6 +40,32 @@ internal static class AccountEndpoints
         var premium = Protected(premiumOnly: true);
         ResearchEndpoints.Map(premium);
         WatchEndpoints.Map(premium);
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record ExportRequest(string Section, string? After = null);
+
+    private static async Task<IResult> Export(HttpContext http, AccountSession session, CancellationToken cancel)
+    {
+        if (!http.Request.HasJsonContentType()) return Results.Problem(statusCode: 415);
+        ExportRequest? request;
+        try { request = await http.Request.ReadFromJsonAsync<ExportRequest>(ResearchJson.Options, cancel); }
+        catch (JsonException) { return Results.Problem(statusCode: 422); }
+        if (request?.Section is not ("profile" or "collection" or "watches" or "requests") ||
+            request.After?.Contains('\0') == true || http.Request.QueryString.HasValue)
+            return Results.Problem(statusCode: 422);
+
+        await using var cmd = new NpgsqlCommand(
+            "SELECT code,document::text FROM accounts.export_page($1,$2,$3)", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        cmd.Parameters.AddWithValue(request.Section);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)request.After ?? DBNull.Value);
+        await using var result = await cmd.ExecuteReaderAsync(cancel);
+        if (!await result.ReadAsync(cancel)) return Results.Problem(statusCode: 503);
+        var status = result.GetInt32(0);
+        if (status != 200) return Results.Problem(statusCode: status);
+        http.Response.Headers.ContentDisposition = "attachment; filename=account.json";
+        return Results.Content(result.GetString(1), "application/json");
     }
 
     private static async Task<IResult> List(AccountSession session, CancellationToken cancel)

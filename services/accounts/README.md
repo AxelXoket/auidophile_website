@@ -11,6 +11,16 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 
 The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
 
+## Private Account Export
+
+The service checks earlier saved items and listening inputs before creating a page. An invalid record returns 503 without an attachment. It cannot silently disappear from the export. A budget needs a market, delivery country and currency.
+
+Apply [022](../../database/022_export.sql). Sign in again if the current session is five minutes old. Send the session cookie and CSRF header with `POST /api/v1/export`. Start with `{"section":"collection"}`. Each JSON attachment contains up to 25 items. If `next` is a string, send it as `after` with the same section. If a cursor disappears, the service returns 409. Restart that section. Each page reflects current data, so changes during export can affect later pages.
+
+The [contract](../../contracts/accounts-api.yaml) covers four sections for both free and Premium accounts. Use `profile` for the sign-in method, authenticator status and plan, `collection` for saved IDs, `watches` for notification settings and `requests` for structured listening inputs. The export excludes credentials, payment references, source data and report content. No raw question is stored. The service streams no data to an external provider and keeps no export file.
+
+Use the lowercase UUID exactly as returned for watches and requests. An invalid cursor returns 422. If access expires while a page is being built, sign in again. A malformed destination, unsupported listening term or invalid field type stops the page with 503. Neither error includes an attachment.
+
 ## Membership Status
 
 The status endpoint returns 503 for legacy dates outside UTC years 0001 through 9999. These dates grant no Premium access. Sign-in and free collections remain available. The migration leaves existing records in place. A later confirmed payment can replace an invalid period.

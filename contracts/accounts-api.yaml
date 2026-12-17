@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.9.0
+  version: 1.10.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -206,6 +206,42 @@ paths:
         '302': { description: Set the session cookie and return to /api/v1/me. }
         '202': { $ref: '#/components/responses/SecondFactor' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/export:
+    post:
+      operationId: exportAccountPage
+      description: Requires the current session to be less than five minutes old.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [section]
+              properties:
+                section: { $ref: '#/components/schemas/AccountExport/properties/section' }
+                after: { $ref: '#/components/schemas/ExportPosition' }
+              allOf:
+                - if: { properties: { section: { const: profile } } }
+                  then: { properties: { after: { type: 'null' } } }
+                - if: { properties: { section: { enum: [watches, requests] } } }
+                  then: { properties: { after: { $ref: '#/components/schemas/ExportCursor' } } }
+      responses:
+        '200':
+          description: A private JSON page. Pass next as after until next is null.
+          headers:
+            Content-Disposition: { schema: { type: string, const: 'attachment; filename=account.json' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountExport' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Sign in again and use the new CSRF token. }
+        '409': { description: The cursor is no longer available. Restart this section. }
+        '415': { description: Use application/json. }
+        '422': { description: Check the section and cursor. }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/membership:
     get:
@@ -964,6 +1000,91 @@ components:
           required: [state]
           properties:
             state: { enum: [Created, Authorized, Queued, Running, Completed, Failed, Interrupted, Cancelled] }
+    ExportPosition:
+      type: [string, 'null']
+      minLength: 1
+      maxLength: 128
+      pattern: '^[^\u0000]+$'
+    ExportCursor:
+      type: [string, 'null']
+      maxLength: 36
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AccountExport:
+      type: object
+      additionalProperties: false
+      required: [version, section, items, next]
+      properties:
+        version: { const: 1 }
+        section: { enum: [profile, collection, watches, requests] }
+        next: { $ref: '#/components/schemas/ExportPosition' }
+        items: { type: array, maxItems: 25 }
+      allOf:
+        - if: { properties: { section: { enum: [watches, requests] } } }
+          then: { properties: { next: { $ref: '#/components/schemas/ExportCursor' } } }
+        - if: { properties: { section: { const: profile } } }
+          then:
+            properties:
+              next: { type: 'null' }
+              items:
+                minItems: 1
+                maxItems: 1
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [signIn, authenticator, membership]
+                  properties:
+                    signIn: { enum: [google, password] }
+                    authenticator: { type: boolean }
+                    membership: { $ref: '#/components/schemas/SubscriptionStatus' }
+        - if: { properties: { section: { const: collection } } }
+          then:
+            properties:
+              items:
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id]
+                  properties:
+                    id: { type: string, minLength: 1, maxLength: 128 }
+        - if: { properties: { section: { const: watches } } }
+          then:
+            properties:
+              items:
+                items:
+                  allOf:
+                    - { $ref: '#/components/schemas/Watch' }
+                    - type: object
+                      required: [id, seller, alternative, maximum]
+                      properties:
+                        id: { type: string, format: uuid }
+                  unevaluatedProperties: false
+        - if: { properties: { section: { const: requests } } }
+          then:
+            properties:
+              items:
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, createdAt, operation, variantIds, lang, topics, maximum, destination, preferences]
+                  if: { properties: { maximum: { type: number } } }
+                  then: { properties: { destination: { type: object } } }
+                  properties:
+                    id: { type: string, format: uuid }
+                    createdAt: { type: string, format: date-time }
+                    operation: { enum: [assistant, research] }
+                    variantIds: { type: array, $ref: '#/components/schemas/Question/properties/variantIds' }
+                    lang: { $ref: '#/components/schemas/Question/properties/lang' }
+                    topics:
+                      type: array
+                      uniqueItems: true
+                      items:
+                        enum: [bass, vocals, treble, comfort, isolation, wireless, weight, driver, enclosure, impedance, sensitivity, price, measurement, compare]
+                    maximum: { $ref: '#/components/schemas/Question/properties/maximum' }
+                    destination:
+                      oneOf:
+                        - { type: 'null' }
+                        - { $ref: '#/components/schemas/WatchDestination' }
+                    preferences: { type: array, $ref: '#/components/schemas/Question/properties/preferences' }
     SubscriptionStatus:
       type: object
       additionalProperties: false
