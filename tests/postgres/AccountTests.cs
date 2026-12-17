@@ -12,6 +12,7 @@ public sealed partial class CatalogTests
     private static readonly (HttpMethod Verb, string Path)[] PaidRoutes =
     [
         (HttpMethod.Post, "assistant/messages"), (HttpMethod.Post, "research"),
+        (HttpMethod.Get, "research"), (HttpMethod.Post, "research/1/refresh"),
         (HttpMethod.Get, "research/1"), (HttpMethod.Get, "research/1/events"),
         (HttpMethod.Delete, "research/1"), (HttpMethod.Post, "watchlist")
     ];

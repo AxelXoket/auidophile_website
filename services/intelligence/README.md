@@ -66,6 +66,14 @@ Include up to five distinct published variant IDs. A positive `maximum` requires
 
 Read the URL in `Location` to get job status, cost status and any current report. Append `/events` to receive status events. Save each complete event ID and send it as `Last-Event-ID` when reconnecting. A stream closes after two minutes or at a terminal event. Stop on 204. On 410, read the snapshot before resuming. Reports are never streamed. A change to catalog or rights versions hides the prior report. Use DELETE on the job URL with CSRF to cancel pending work.
 
+## History and Refresh
+
+Apply [016](../../database/016_library.sql) after 015. An active Premium session can call `GET /api/v1/research`. The first page holds up to 20 jobs. When `next` contains an ID, use `?before=<id>` for older entries. Only research requests appear here. Open a job through its private status URL to check the latest evidence rights. A completed job may have no readable report.
+
+The allowance includes outstanding reservations for both chat and research. An unresolved charge counts at least its reservation, or the larger observed amount. The UTC day and month use job creation time. Slot and budget counts are a snapshot. Submission checks the limits again. A disabled policy leaves existing entries readable with a null allowance.
+
+To refresh a completed report, confirm the current `researchCeilingMicros` as `{"ceilingMicros":100}` with the actual amount in millionths of a US dollar. Send it to `POST /api/v1/research/{id}/refresh` with CSRF and a fresh idempotency key. This starts a separate reservation and reuses only the stored filters. A retry uses the same ID, body and key. A changed price, unfinished job or reused key with different input returns 409. A refresh cannot unlock a withdrawn result. See the [library tests](../../tests/postgres/ResearchLibraryTests.cs).
+
 ## Cost and recovery
 
 The job and reservation share one transaction. The policy sets per-operation ceilings, daily and monthly limits in UTC, and a concurrent job limit per account. Amounts are integer millionths of a US dollar. A 429 response carries a retry delay. A reservation records a budget allocation without initiating payment.

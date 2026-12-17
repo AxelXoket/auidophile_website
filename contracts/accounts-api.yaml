@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Accounts and private collections
-  version: 1.5.0
+  version: 1.6.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -296,6 +296,22 @@ paths:
           headers:
             Retry-After: { schema: { type: integer, minimum: 1 } }
   /api/v1/research:
+    get:
+      operationId: listResearch
+      description: Premium only. Return up to 20 research jobs, newest first. Follow next with the before parameter.
+      parameters:
+        - { in: query, name: before, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Private history and current allowance. The allowance is null when new jobs are disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResearchLibrary' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Cursor unavailable in this research library. }
+        '422': { description: Invalid cursor or unknown parameter. }
+        '503': { $ref: '#/components/responses/Unavailable' }
     post:
       operationId: startResearch
       description: Premium only. Retry the same submission with the same key and body. Processing requires an enabled policy.
@@ -320,6 +336,38 @@ paths:
           description: Daily budget, monthly budget or concurrency limit reached.
           headers:
             Retry-After: { schema: { type: integer, minimum: 1 } }
+  /api/v1/research/{id}/refresh:
+    post:
+      operationId: refreshResearch
+      description: Start a new job for a completed research request. Confirm the current reservation in millionths of a US dollar.
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Csrf' }
+        - { in: header, name: Idempotency-Key, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ceilingMicros]
+              additionalProperties: false
+              properties:
+                ceilingMicros: { type: integer, minimum: 1, maximum: 9223372036854775807 }
+      responses:
+        '202': { $ref: '#/components/responses/Job' }
+        '200': { $ref: '#/components/responses/Job' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unknown research job. }
+        '409': { description: Request key conflict, incomplete job or changed ceiling. }
+        '415': { description: Send JSON. }
+        '422': { description: Invalid key, unknown variant or invalid request. }
+        '429':
+          description: Daily budget, monthly budget or concurrency limit reached.
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/research/{id}:
     parameters:
       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
@@ -568,6 +616,33 @@ components:
       then:
         required: [destination]
         properties: { destination: { type: object } }
+    ResearchLibrary:
+      type: object
+      additionalProperties: false
+      required: [items, next, allowance]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, state, createdAt]
+            properties:
+              id: { type: string, format: uuid }
+              state: { enum: [Queued, Running, Completed, Failed, Interrupted, Cancelled] }
+              createdAt: { type: string, format: date-time }
+        next: { type: [string, 'null'], format: uuid }
+        allowance:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [asOf, researchCeilingMicros, dailyRemainingMicros, monthlyRemainingMicros, openSlots]
+          properties:
+            asOf: { type: string, format: date-time }
+            researchCeilingMicros: { type: integer, minimum: 1 }
+            dailyRemainingMicros: { type: integer, minimum: 0 }
+            monthlyRemainingMicros: { type: integer, minimum: 0 }
+            openSlots: { type: integer, minimum: 0, maximum: 100 }
     JobReceipt:
       type: object
       required: [id, operation]

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Catalog.Contracts;
 using Npgsql;
 using NpgsqlTypes;
@@ -14,6 +15,8 @@ internal static class ResearchEndpoints
             Submit(http, session, security, "assistant"));
         premium.MapPost("/research", (HttpContext http, AccountSession session, AccessSecurity security) =>
             Submit(http, session, security, "research"));
+        premium.MapGet("/research", Library);
+        premium.MapPost("/research/{id}/refresh", Refresh);
         premium.MapGet("/research/{id}", Read);
         premium.MapGet("/research/{id}/events", Events);
         premium.MapDelete("/research/{id}", Cancel);
@@ -26,13 +29,58 @@ internal static class ResearchEndpoints
         return await command.ExecuteScalarAsync(ct) is true;
     }
 
+    private static async Task<IResult> Library(HttpContext http, AccountSession session)
+    {
+        if (!await Enabled(session, http.RequestAborted)) return Results.Problem(statusCode: 503);
+        var query = http.Request.Query;
+        Guid? cursor = null;
+        if (query.Count > 0)
+        {
+            if (query.Count != 1 || !query.TryGetValue("before", out var before) ||
+                !Guid.TryParseExact(before.ToString(), "D", out var value))
+                return Results.Problem(statusCode: 422);
+            cursor = value;
+        }
+        await using var cmd = new NpgsqlCommand("SELECT research.library($1,$2)::text", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)cursor ?? DBNull.Value);
+        var json = JsonSerializer.Deserialize<JsonElement>((string)(await cmd.ExecuteScalarAsync(http.RequestAborted))!);
+        return json.TryGetProperty("code", out var code) ? Results.Problem(statusCode: code.GetInt32()) : Results.Json(json);
+    }
+
+    private static bool ValidKey(string key) => key.Length is >= 16 and <= 128 &&
+        key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record RefreshRequest(long CeilingMicros);
+
+    private static async Task<IResult> Refresh(string id, HttpContext http, AccountSession session, AccessSecurity security)
+    {
+        if (!await Enabled(session, http.RequestAborted)) return Results.Problem(statusCode: 503);
+        if (!Guid.TryParseExact(id, "D", out var original)) return Results.Problem(statusCode: 404);
+        var key = http.Request.Headers["Idempotency-Key"].ToString();
+        if (!ValidKey(key)) return Results.Problem(statusCode: 422);
+        if (!http.Request.HasJsonContentType()) return Results.Problem(statusCode: 415);
+        RefreshRequest? body;
+        try { body = await http.Request.ReadFromJsonAsync<RefreshRequest>(ResearchJson.Options, http.RequestAborted); }
+        catch (JsonException) { return Results.Problem(statusCode: 422); }
+        if (body is not { CeilingMicros: > 0 }) return Results.Problem(statusCode: 422);
+        var fingerprint = FormattableString.Invariant($"{original:D}/{body.CeilingMicros}");
+        await using var cmd = new NpgsqlCommand("SELECT * FROM research.refresh($1,$2,$3,$4,$5)", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        cmd.Parameters.AddWithValue(original);
+        cmd.Parameters.AddWithValue(security.Index("operation", key));
+        cmd.Parameters.AddWithValue(security.Index("refresh", fingerprint));
+        cmd.Parameters.AddWithValue(body.CeilingMicros);
+        return await Receipt(cmd, "research", http);
+    }
+
     private static async Task<IResult> Submit(HttpContext http, AccountSession session, AccessSecurity security, string operation)
     {
         var ct = http.RequestAborted;
         if (!await Enabled(session, ct)) return Results.Problem(statusCode: 503);
         var key = http.Request.Headers["Idempotency-Key"].ToString();
-        if (key.Length is < 16 or > 128 || key.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
-            return Results.Problem(statusCode: 422);
+        if (!ValidKey(key)) return Results.Problem(statusCode: 422);
         if (!http.Request.HasJsonContentType()) return Results.Problem(statusCode: 415);
         ResearchRequest? body;
         try { body = await http.Request.ReadFromJsonAsync<ResearchRequest>(ResearchJson.Options, ct); }
@@ -46,8 +94,13 @@ internal static class ResearchEndpoints
         cmd.Parameters.AddWithValue(security.Index("question", JsonSerializer.Serialize(body, ResearchJson.Options)));
         if (operation == "research") intent = intent with { Deep = true, ReviewTopic = null };
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(intent, ResearchJson.Options));
-        await using var rows = await cmd.ExecuteReaderAsync(ct);
-        await rows.ReadAsync(ct);
+        return await Receipt(cmd, operation, http);
+    }
+
+    private static async Task<IResult> Receipt(NpgsqlCommand cmd, string operation, HttpContext http)
+    {
+        await using var rows = await cmd.ExecuteReaderAsync(http.RequestAborted);
+        await rows.ReadAsync(http.RequestAborted);
         int code = rows.GetInt32(0);
         if (code == 429) http.Response.Headers.RetryAfter = "60";
         if (code is not (200 or 202)) return Results.Problem(statusCode: code);
