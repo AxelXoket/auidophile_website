@@ -69,7 +69,12 @@ internal static class AccessEndpoints
     {
         if (!enabled) return Results.Problem(statusCode: 503);
         if (await access.Check(http, "google", captcha) is { } denied) return denied;
+        var data = http.RequestServices.GetRequiredService<NpgsqlDataSource>();
+        await using var marker = data.CreateCommand("SELECT accounts.login_position()");
+        if (await marker.ExecuteScalarAsync(http.RequestAborted) is not long started)
+            return Results.Problem(statusCode: 503);
         var properties = new AuthenticationProperties { RedirectUri = "/api/v1/me" };
+        properties.Items["started"] = started.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (remember) properties.Items["remember"] = "1";
         return Results.Challenge(properties, ["Google"]);
     }
@@ -132,30 +137,42 @@ internal static class AccessEndpoints
         if (await access.Check(http, "login", input.Captcha, id) is { } denied) return denied;
         string? hash = null;
         Guid member = default;
+        long started = 0;
         await using (var cmd = data.CreateCommand(
-            "SELECT * FROM accounts.lookup($1) WHERE row_security_active('accounts.collection')"))
+            "SELECT u.*, accounts.login_position() FROM accounts.lookup($1) u WHERE row_security_active('accounts.collection')"))
         {
             cmd.Parameters.AddWithValue(access.Index(id.Contains('@') ? "email" : "username", id));
             await using var rows = await cmd.ExecuteReaderAsync(ct);
-            if (await rows.ReadAsync(ct)) (member, hash) = (rows.GetGuid(0), rows.GetString(1));
+            if (await rows.ReadAsync(ct)) (member, hash, started) = (rows.GetGuid(0), rows.GetString(1), rows.GetInt64(2));
         }
         var verified = await access.Password(password, false, hash, ct);
         if (verified == null) return Results.Problem(statusCode: 429);
         if (verified.Length == 0) return Results.Problem(statusCode: 401);
-        return await Begin(http, null, member, input.Remember);
+        return await Begin(http, null, member, input.Remember, started);
     }
 
-    internal static async Task<IResult> Begin(HttpContext http, byte[]? subject, Guid? member, bool remember)
+    // The browser may omit this preference. Never use it to authorize a request.
+    private static object MobileHint(HttpContext http) => http.Request.Headers["Sec-CH-UA-Mobile"].ToString() switch
+    {
+        "?1" => true,
+        "?0" => false,
+        _ => DBNull.Value
+    };
+
+    internal static async Task<IResult> Begin(HttpContext http, byte[]? subject, Guid? member, bool remember, long started)
     {
         var data = http.RequestServices.GetRequiredService<NpgsqlDataSource>();
         var token = AccessSecurity.RandomToken();
         await using var cmd = data.CreateCommand(
-            "SELECT accounts.begin_login($1,$2,$3,$4) WHERE row_security_active('accounts.collection')");
+            "SELECT accounts.start_session($1,$2,$3,$4,$5,$6) WHERE row_security_active('accounts.collection')");
         cmd.Parameters.AddWithValue(NpgsqlDbType.Bytea, (object?)subject ?? DBNull.Value);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)member ?? DBNull.Value);
         cmd.Parameters.AddWithValue(AccountSession.Digest(token));
         cmd.Parameters.AddWithValue(remember);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Boolean, MobileHint(http));
+        cmd.Parameters.AddWithValue(started);
         var result = await cmd.ExecuteScalarAsync(http.RequestAborted);
+        if (result is "invalid") return Results.Problem(statusCode: 401);
         if (result is "factor")
         {
             Pending(http, Challenge, token, 5);
@@ -215,12 +232,13 @@ internal static class AccessEndpoints
         var step = code.Length == 6 ? access.Verify(secret, code) : null;
         string token = AccessSecurity.RandomToken();
         await using var cmd = data.CreateCommand(
-            "SELECT accounts.complete_factor($1,$2,$3,$4) WHERE row_security_active('accounts.collection')");
+            "SELECT accounts.finish_session($1,$2,$3,$4,$5) WHERE row_security_active('accounts.collection')");
         cmd.Parameters.AddWithValue(ticket);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Bigint, (object?)step ?? DBNull.Value);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Bytea, code.Length == 32
             ? access.Index("recovery", code.ToUpperInvariant()) : DBNull.Value);
         cmd.Parameters.AddWithValue(AccountSession.Digest(token));
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Boolean, MobileHint(http));
         if (await cmd.ExecuteScalarAsync(ct) is not bool remember) return Results.Problem(statusCode: 401);
         Pending(http, Challenge, "", 0);
         await Issue(http, token, remember);

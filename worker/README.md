@@ -55,6 +55,8 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [021](../database/021_membership.sql) | [Membership status and verified changes](../services/accounts/README.md#membership-status) |
 | [022](../database/022_export.sql) | [Private account export](../services/accounts/README.md#private-account-export) |
 | [023](../database/023_history.sql) | [Remove one history item](../services/accounts/README.md#remove-a-history-item) |
+| [024](../database/024_chat_history.sql) | [Chat retention and cleanup](../services/accounts/README.md#chat-history) |
+| [025](../database/025_sessions.sql) | [Active sessions and sign-out](../services/accounts/README.md#active-sessions) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 

@@ -12,6 +12,22 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 
 The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
 
+## Active Sessions
+
+Apply [025](../../database/025_sessions.sql) before starting this version. Call `GET /api/v1/sessions?page=1` from any signed-in account. Each private page lists up to 25 active sessions, newest first. Continue while `hasMore` is true. Opening or closing a session can change later pages. Older records can have a null sign-in time and appear last. Dates outside UTC years 0001 to 9999 stop the response with 503.
+
+The current browser is marked in the list. The optional [mobile preference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-CH-UA-Mobile) comes from the browser that completed sign-in. Missing or invalid values appear as null. This setting cannot identify a device or grant access. The list stores no raw browser headers or IP addresses.
+
+Coordinate [025](../../database/025_sessions.sql) with the account service update. Drain old instances first. The migration restricts the older sign-in and factor functions to the new database entry points. A Google sign-in already in progress on the older service must restart. New password checks and Google redirects carry a server-issued sequence number. Signing out everywhere cancels earlier attempts for that account, even if they are still waiting for the account lock.
+
+To sign out everywhere, send `DELETE /api/v1/sessions` with the CSRF token within five minutes of signing in. Success clears the current cookie and invalidates all server sessions, including remembered ones, and pending sign-in challenges for that account. The collection, subscription and authenticator remain intact. A new sign-in still works. Use `POST /api/v1/logout` to end only the current session.
+
+## Chat History
+
+Apply [024](../../database/024_chat_history.sql). Use `GET /api/v1/preferences/chat-history` to read the setting on any signed-in account. To save future assistant requests, send `PUT` to the same path with the CSRF token and `{"save":true}`. Use `{"save":false}` for temporary messages. This is the default. Changing the setting or the subscription leaves previous requests and separate research reports untouched.
+
+Temporary requests remain available for 24 hours after submission, subject to normal access checks. Expired items are excluded from reads and exports. Each worker poll removes up to 32 expired requests that are available for cleanup. If the worker stops, physical cleanup waits for it to resume. [Removing a history item](#remove-a-history-item) describes which payment records remain.
+
 ## Remove a History Item
 
 Apply [023](../../database/023_history.sql). Use the request ID from the [private export](#private-account-export) or the job response. Send `DELETE /api/v1/history/{id}` with the session cookie and CSRF token within five minutes of signing in. The account can be free and research processing can be disabled. A successful request returns 204. A missing, previously removed or unrelated item returns 404.

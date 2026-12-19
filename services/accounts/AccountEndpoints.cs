@@ -24,6 +24,9 @@ internal static class AccountEndpoints
         Membership.Map(app, member);
         member.MapPost("/export", Export);
         member.MapDelete("/history/{id}", RemoveRequest);
+        member.MapGet("/preferences/chat-history", ChatHistory);
+        member.MapPut("/preferences/chat-history", ChatHistory);
+        member.MapGet("/sessions", Sessions);
         member.MapGet("/me", (HttpContext http, AccountSession session, IAntiforgery csrf) => Results.Ok(new
         {
             plan = session.Premium ? "premium" : "free",
@@ -36,6 +39,7 @@ internal static class AccountEndpoints
         AccessEndpoints.Map(app, closing, app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationOptions>>()
             .Value.Schemes.Any(s => s.Name == "Google"));
         closing.MapPost("/logout", (HttpContext http, AccountSession session) => Close(http, session, false));
+        closing.MapDelete("/sessions", EndSessions);
         closing.MapDelete("/me", (HttpContext http, AccountSession session) => Close(http, session, true));
 
         var premium = Protected(premiumOnly: true);
@@ -67,6 +71,27 @@ internal static class AccountEndpoints
         if (status != 200) return Results.Problem(statusCode: status);
         http.Response.Headers.ContentDisposition = "attachment; filename=account.json";
         return Results.Content(result.GetString(1), "application/json");
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record ChatPreference([property: JsonRequired] bool Save);
+
+    private static async Task<IResult> ChatHistory(HttpContext http, AccountSession session, CancellationToken cancel)
+    {
+        if (http.Request.QueryString.HasValue) return Results.Problem(statusCode: 422);
+        ChatPreference? preference = null;
+        if (HttpMethods.IsPut(http.Request.Method))
+        {
+            if (!http.Request.HasJsonContentType()) return Results.Problem(statusCode: 415);
+            try { preference = await http.Request.ReadFromJsonAsync<ChatPreference>(ResearchJson.Options, cancel); }
+            catch (JsonException) { return Results.Problem(statusCode: 422); }
+            if (preference == null) return Results.Problem(statusCode: 422);
+        }
+        await using var cmd = new NpgsqlCommand("SELECT accounts.chat_history($1,$2)::text", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Boolean, (object?)preference?.Save ?? DBNull.Value);
+        return await cmd.ExecuteScalarAsync(cancel) is string json
+            ? Results.Content(json, "application/json") : Results.Problem(statusCode: 403);
     }
 
     private static async Task<IResult> RemoveRequest(string id, HttpContext http, AccountSession session, CancellationToken cancel)
@@ -119,6 +144,37 @@ internal static class AccountEndpoints
         await using var command = new NpgsqlCommand("DELETE FROM accounts.collection WHERE variant_id = $1", session.Connection);
         command.Parameters.AddWithValue(id);
         await command.ExecuteNonQueryAsync(cancel);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> Sessions(HttpContext http, AccountSession session, CancellationToken cancel)
+    {
+        var page = 1;
+        var query = http.Request.Query;
+        if (query.Count != 0 && (query.Count != 1 || !query.TryGetValue("page", out var value) ||
+            value.Count != 1 || value[0]?.Contains('\0') == true || !int.TryParse(value[0], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out page) || page < 1))
+            return Results.Problem(statusCode: 422);
+
+        await using var cmd = new NpgsqlCommand(
+            "SELECT code,document::text FROM accounts.active_sessions($1,$2)", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        cmd.Parameters.AddWithValue(page);
+        await using var result = await cmd.ExecuteReaderAsync(cancel);
+        if (!await result.ReadAsync(cancel)) return Results.Problem(statusCode: 503);
+        var status = result.GetInt32(0);
+        return status == 200 ? Results.Content(result.GetString(1), "application/json")
+            : Results.Problem(statusCode: status);
+    }
+
+    private static async Task<IResult> EndSessions(HttpContext http, AccountSession session, CancellationToken cancel)
+    {
+        if (http.Request.QueryString.HasValue) return Results.Problem(statusCode: 422);
+        await using var cmd = new NpgsqlCommand("SELECT accounts.end_sessions($1)", session.Connection);
+        cmd.Parameters.AddWithValue(session.TokenHash);
+        if (await cmd.ExecuteScalarAsync(cancel) is not int status) return Results.Problem(statusCode: 503);
+        if (status != 204) return Results.Problem(statusCode: status);
+        await http.SignOutAsync();
         return Results.NoContent();
     }
 

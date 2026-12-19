@@ -63,6 +63,12 @@ internal sealed class AccountHost : IAsyncDisposable
 
     public async Task<HttpResponseMessage> Login(HttpClient client, string subject, string fault = "", HttpContent? form = null)
     {
+        var callback = await GoogleRedirect(client, subject, fault, form);
+        return await client.GetAsync(callback, Cancel);
+    }
+
+    public async Task<string> GoogleRedirect(HttpClient client, string subject, string fault = "", HttpContent? form = null)
+    {
         using var challenge = form == null ? await client.GetAsync("/auth/google", Cancel)
             : await client.PostAsync("/auth/google", form, Cancel);
         Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
@@ -78,8 +84,7 @@ internal sealed class AccountHost : IAsyncDisposable
         Assert.NotEmpty(query["nonce"].ToString());
         var code = google.Issue(subject, fault, query["nonce"].ToString(), query["code_challenge"].ToString());
         var callback = QueryHelpers.AddQueryString("/auth/google/callback", "code", code);
-        callback = QueryHelpers.AddQueryString(callback, "state", fault == "state" ? "invalid" : state);
-        return await client.GetAsync(callback, Cancel);
+        return QueryHelpers.AddQueryString(callback, "state", fault == "state" ? "invalid" : state);
     }
 
     public async ValueTask DisposeAsync()

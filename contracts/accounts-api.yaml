@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog Accounts API
-  version: 1.11.0
+  version: 1.13.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -207,6 +207,41 @@ paths:
         '202': { $ref: '#/components/responses/SecondFactor' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/preferences/chat-history:
+    get:
+      operationId: readChatPreference
+      description: Read the private setting for future assistant messages.
+      responses:
+        '200':
+          description: The current setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatPreference' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: Unexpected query string. }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    put:
+      operationId: setChatPreference
+      description: Choose whether future assistant messages remain available beyond 24 hours.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatPreference' }
+      responses:
+        '200':
+          description: The updated setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatPreference' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '415': { description: A JSON body is required. }
+        '422': { description: Invalid setting or unexpected query string. }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/history/{id}:
     delete:
       operationId: removeHistoryItem
@@ -296,6 +331,51 @@ paths:
         '204': { description: Operation completed. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/sessions:
+    get:
+      operationId: listMySessions
+      description: Returns active sessions in descending sign-in order. Times must be representable in UTC years 0001 through 9999.
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2147483647, default: 1 }
+      responses:
+        '200':
+          description: A private list. The mobile preference is null when no valid browser hint is available.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, hasMore]
+                properties:
+                  hasMore: { type: boolean }
+                  items:
+                    type: array
+                    maxItems: 25
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [current, issuedAt, expiresAt, mobile]
+                      properties:
+                        current: { type: boolean }
+                        issuedAt: { type: [string, 'null'], format: date-time }
+                        expiresAt: { type: string, format: date-time }
+                        mobile: { type: [boolean, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { description: Supply one positive page number. }
+        '503': { description: Unavailable or invalid session dates. No session details are returned. }
+    delete:
+      operationId: signOutEverywhere
+      description: Requires a sign-in less than five minutes old. Ends all sessions and pending second-factor challenges.
+      parameters:
+        - { $ref: '#/components/parameters/Csrf' }
+      responses:
+        '204': { description: Signed out everywhere. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: Omit query parameters. }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/logout:
     post:
@@ -611,6 +691,12 @@ components:
     Forbidden: { description: Missing Premium access or invalid anti-forgery token. }
     Unavailable: { description: Operation unavailable. }
   schemas:
+    ChatPreference:
+      type: object
+      additionalProperties: false
+      required: [save]
+      properties:
+        save: { type: boolean, default: false }
     WatchDestination:
       type: object
       additionalProperties: false

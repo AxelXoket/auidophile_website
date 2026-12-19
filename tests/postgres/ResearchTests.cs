@@ -319,12 +319,15 @@ public sealed partial class CatalogTests
     [InlineData("logout")]
     [InlineData("membership")]
     [InlineData("erase")]
+    [InlineData("sessions")]
     public async Task OpenResearchStreamRechecksAccessWithoutBlockingThePool(string change)
     {
         var db = await Published();
         await using var host = new AccountHost(fixture.Connection(db, "test_account"), 1);
         using var client = await host.Client();
         var auth = await SignIn(host, client, "101");
+        using var remote = await host.Client();
+        var proof = change == "sessions" ? (await SignIn(host, remote, "101")).Token : null;
         await using var admin = await fixture.Connect(db);
         await Execute(admin, ActivateResearch);
         var id = await CreatedJob(client, auth.Token);
@@ -342,8 +345,23 @@ public sealed partial class CatalogTests
         }
         if (change == "membership") await Execute(admin, "UPDATE accounts.member SET premium_until=now()");
         else if (change == "logout") await Request(client, HttpMethod.Post, "logout", 204, auth.Token);
+        else if (change == "sessions")
+        {
+            await Request(remote, HttpMethod.Delete, "sessions", 204, proof);
+            await Execute(admin, "UPDATE research.job SET state='Cancelled',sequence=sequence+1");
+            Assert.Equal(4L, await Scalar(admin, "SELECT count(*) FROM research.event"));
+        }
         else await Request(client, HttpMethod.Delete, "me", 204, auth.Token);
         Assert.Equal("", await lines.ReadToEndAsync(timeout.Token));
+        if (change == "sessions")
+        {
+            using var resume = new HttpRequestMessage(HttpMethod.Get, $"research/{id}/events");
+            resume.Headers.Add("Last-Event-ID", $"{id}:3");
+            using var rejected = await client.SendAsync(resume, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            Assert.Equal(401, (int)rejected.StatusCode);
+            Assert.True(rejected.Headers.CacheControl?.NoStore);
+            Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType?.MediaType);
+        }
     }
 
     [Fact]

@@ -99,7 +99,9 @@ public static class AccountServer
     private static async Task Register(TicketReceivedContext context)
     {
         var subject = context.Principal?.FindFirstValue("sub");
-        if (string.IsNullOrWhiteSpace(subject) || subject.Length > 255)
+        if (string.IsNullOrWhiteSpace(subject) || subject.Length > 255 ||
+            context.Properties?.Items.TryGetValue("started", out var marker) != true ||
+            !long.TryParse(marker, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var started))
         {
             context.HandleResponse();
             await Results.Problem(statusCode: 401).ExecuteAsync(context.HttpContext);
@@ -109,7 +111,7 @@ public static class AccountServer
         context.HandleResponse();
         var result = await AccessEndpoints.Begin(context.HttpContext,
             SHA256.HashData(Encoding.UTF8.GetBytes(Issuer + "/" + subject)), null,
-            context.Properties?.Items.ContainsKey("remember") == true);
+            context.Properties.Items.ContainsKey("remember"), started);
         await result.ExecuteAsync(context.HttpContext);
     }
 
