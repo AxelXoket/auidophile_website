@@ -3,6 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Catalog.Contracts;
 using Catalog.Intelligence;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xunit;
 using static Catalog.Tests.DatabaseFixture;
@@ -11,7 +14,91 @@ namespace Catalog.Tests;
 
 public sealed partial class CatalogTests
 {
-    private sealed class RouterStub(string scenario) : HttpMessageHandler
+    private sealed class InterruptedContent(Func<Task>? afterPrefix) : HttpContent, IAsyncDisposable
+    {
+        private readonly byte[] prefix = "{\"choices\":["u8.ToArray();
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private WebApplication? server;
+        private HttpClient? client;
+        private HttpContent? incoming;
+        private int requests;
+        private bool releasedByReader;
+        public bool SentPrefix { get; private set; }
+        public bool Disconnected { get; private set; }
+
+        public async Task<HttpResponseMessage> Open(CancellationToken ct)
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Configuration.Sources.Clear();
+            builder.Logging.ClearProviders();
+            builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+            server = builder.Build();
+            server.MapPost("/reply", async context =>
+            {
+                Interlocked.Increment(ref requests);
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength = prefix.Length + 1;
+                await context.Response.Body.WriteAsync(prefix, context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
+                Volatile.Write(ref releasedByReader, true);
+                context.Abort();
+            });
+            await server.StartAsync(ct);
+            client = LoopbackClient.Create(new Uri(server.Urls.Single()));
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/reply");
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            incoming = response.Content;
+            Assert.Equal(prefix.Length + 1, incoming.Headers.ContentLength);
+            TestContext.Current.TestOutputHelper!.WriteLine(
+                $"wire status={(int)response.StatusCode} declared={incoming.Headers.ContentLength}");
+            response.Content = this;
+            return response;
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            var input = await incoming!.ReadAsStreamAsync(deadline.Token);
+            var bytes = new byte[prefix.Length];
+            await input.ReadExactlyAsync(bytes, deadline.Token);
+            Assert.Equal(prefix, bytes);
+            await stream.WriteAsync(bytes, deadline.Token);
+            SentPrefix = true;
+            TestContext.Current.TestOutputHelper!.WriteLine($"wire prefix={bytes.Length}");
+            // Keep the sender open until the account service has committed the cancellation.
+            if (afterPrefix != null) await afterPrefix();
+            Assert.True(release.TrySetResult());
+            try { await input.CopyToAsync(stream, deadline.Token); }
+            catch (IOException)
+            {
+                Assert.True(Volatile.Read(ref releasedByReader));
+                Assert.Equal(1, Volatile.Read(ref requests));
+                Disconnected = true;
+                throw;
+            }
+            Assert.Fail("The incomplete HTTP body finished without a read error.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            release.TrySetResult();
+            incoming?.Dispose();
+            client?.Dispose();
+            if (server != null) await server.DisposeAsync();
+            Dispose();
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class RouterStub(string scenario, InterruptedContent? transfer) : HttpMessageHandler
     {
         public int Calls { get; private set; }
 
@@ -44,6 +131,7 @@ public sealed partial class CatalogTests
             Assert.Equal(0.125m,(decimal)prices["completion"]!);
             Assert.Equal(0m,(decimal)prices["request"]!);
             if (scenario=="lost") throw new HttpRequestException();
+            if (transfer != null) return await transfer.Open(ct);
             string content=scenario switch
             {
                 "unknown" => """{"slots":[1]}""",
@@ -98,6 +186,8 @@ public sealed partial class CatalogTests
     [InlineData("unpriced",1,"Interrupted","ReconciliationRequired",null)]
     [InlineData("over",1,"Failed","ReconciliationRequired",null)]
     [InlineData("lost",1,"Interrupted","ReconciliationRequired",null)]
+    [InlineData("truncated",1,"Interrupted","ReconciliationRequired",null)]
+    [InlineData("cancel-truncated",1,"Cancelled","ReconciliationRequired",null)]
     [InlineData("large",1,"Interrupted","ReconciliationRequired",null)]
     [InlineData("unknown",1,"Failed","PartiallySettled",12L)]
     [InlineData("duplicate",1,"Failed","PartiallySettled",12L)]
@@ -150,7 +240,20 @@ public sealed partial class CatalogTests
             "Fixture",scenario!="policy",scenario!="retention",scenario!="schema",
             scenario=="ceiling" ? 101 : 100,scenario=="expired" ? Now.AddHours(-1) : Now.AddHours(1),
             scenario=="ceiling" ? controls with { AccountLimitMicros=101 } : controls);
-        var stub=new RouterStub(scenario);
+        var cancelling = scenario == "cancel-truncated";
+        var cancelledDuringBody = false;
+        async Task CancelAfterPrefix()
+        {
+            Assert.Equal(true, await Scalar(admin, "SELECT dispatched_at IS NOT NULL FROM billing.reservation"));
+            Assert.Equal("Running", await Scalar(admin, "SELECT state FROM research.job"));
+            await Request(client, HttpMethod.Delete, $"research/{id}", 204, auth.Token);
+            Assert.Equal("Cancelled", await Scalar(admin, "SELECT state FROM research.job"));
+            cancelledDuringBody = true;
+            TestContext.Current.TestOutputHelper!.WriteLine("cancel committed before sender release");
+        }
+        await using var transfer = scenario == "truncated" || cancelling
+            ? new InterruptedContent(cancelling ? CancelAfterPrefix : null) : null;
+        var stub=new RouterStub(scenario,transfer);
         using var provider=new OpenRouterProvider(gate,"fixture-token",TimeProvider.System,stub);
         var connections = 0;
         var builder = new NpgsqlDataSourceBuilder(fixture.Connection(db, "test_intelligence"));
@@ -165,12 +268,32 @@ public sealed partial class CatalogTests
         var worker=new ResearchWorker(data,provider);
         var task=await worker.Claim(Cancel);
         Assert.NotNull(task);
-        Assert.Equal("processed",await worker.Execute(task with { CeilingMicros=1000 },Cancel));
+        Assert.Equal(cancelling ? "stale" : "processed",await worker.Execute(task with { CeilingMicros=1000 },Cancel));
         Assert.Equal("stale",await worker.Execute(task,Cancel));
         Assert.Equal("idle",await worker.RunOnce(Cancel));
         Assert.Equal(calls,stub.Calls);
         Assert.Equal(1, connections);
         var state=await State(client,id,outcome,settlement);
+        if (transfer != null)
+        {
+            Assert.True(transfer.SentPrefix && transfer.Disconnected);
+            Assert.Equal(cancelling, cancelledDuringBody);
+            Assert.Equal(1L, await Scalar(admin, "SELECT count(*) FROM billing.reservation"));
+            Assert.Equal(1L, await Scalar(admin, "SELECT count(*) FROM billing.unresolved"));
+            await using var ledger = await fixture.Connect(db, "test_billing");
+            Assert.Equal(true, await Scalar(ledger, $"SELECT billing.reconcile('{id}',12)"));
+            Assert.Equal(false, await Scalar(ledger, $"SELECT billing.reconcile('{id}',13)"));
+            Assert.Equal(12L, await Scalar(admin, "SELECT spent FROM billing.reservation"));
+            Assert.Equal(0L, await Scalar(admin, "SELECT count(*) FROM billing.unresolved"));
+            Assert.Equal(outcome, await Scalar(admin, "SELECT state FROM research.job"));
+            Assert.Equal(true, await Scalar(admin, "SELECT report IS NULL FROM research.job"));
+            var settled = await State(client, id, outcome, "PartiallySettled");
+            Assert.Null(settled["report"]);
+            Assert.Equal(12L, (long)settled["cost"]!["spentMicros"]!);
+            TestContext.Current.TestOutputHelper!.WriteLine(
+                $"transfer callback={cancelledDuringBody} disconnected={transfer.Disconnected} " +
+                $"calls={stub.Calls} state={settled["state"]} cost={settled["cost"]!["state"]} spent={settled["cost"]!["spentMicros"]}");
+        }
         Assert.Equal(amount,(long?)state["cost"]!["spentMicros"]);
         Assert.Equal(calls==1,await Scalar(admin,"SELECT dispatched_at IS NOT NULL FROM billing.reservation"));
         if (outcome=="Completed")

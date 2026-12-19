@@ -457,6 +457,162 @@ public sealed partial class CatalogTests
         Assert.Empty(await Support());
     }
 
+    private static async Task StageMakerReplay(RefreshDb feeds, NpgsqlConnection admin, DateTimeOffset time)
+    {
+        await feeds.Register("maker", true);
+        Assert.Equal("queued", await feeds.Receive("maker", FeedFixture.List(time, null)));
+        await Execute(admin, "CREATE TEMP TABLE delivered AS TABLE ingestion.outbox");
+        Assert.Equal("published", await feeds.Publish());
+        await Execute(admin, "INSERT INTO ingestion.outbox TABLE delivered");
+    }
+
+    [Theory]
+    [InlineData("checkpoint")]
+    [InlineData("feed")]
+    [InlineData("outbox")]
+    public async Task ReplayCleanupSkipsLocksAndRunsAlongsideFreshWork(string locked)
+    {
+        var db = await fixture.CreateDatabase();
+        await using var feeds = new RefreshDb(fixture, db);
+        await using var admin = await fixture.Connect(db);
+        await using var publisher = await fixture.Connect(db, "test_projection");
+        await Denied("42501", () => Scalar(publisher, "SELECT projection.apply_pending()"));
+        await Execute(publisher, "SET lock_timeout='2s'");
+        var time = FeedTime;
+        await StageMakerReplay(feeds, admin, time);
+        const string pending = "SELECT count(*) FROM ingestion.outbox WHERE source='maker'";
+        await using (var tx = await admin.BeginTransactionAsync(Cancel))
+        {
+            var sql = locked switch
+            {
+                "checkpoint" => "SELECT 1 FROM projection.checkpoint FOR UPDATE",
+                "feed" => "SELECT 1 FROM ingestion.feed WHERE source='maker' FOR UPDATE",
+                _ => "SELECT 1 FROM ingestion.outbox WHERE source='maker' FOR UPDATE"
+            };
+            Assert.Equal(1, await Scalar(admin, sql));
+            Assert.Equal("idle", await Scalar(publisher, "SELECT projection.apply_next()"));
+            Assert.Equal(1L, await Scalar(admin, pending));
+            await tx.RollbackAsync(Cancel);
+        }
+        await feeds.Register("shop", false);
+        Assert.Equal("queued", await feeds.Receive("shop", FeedFixture.List(time, 420)));
+        var prior = (long)(await VersionAt(admin))!;
+        Assert.Equal("published", await feeds.Publish());
+        Assert.Equal(prior + 1, await VersionAt(admin));
+        Assert.Equal(420, (await feeds.Read()).Listings.Single().Quote.Price);
+        Assert.Equal(2L, await Scalar(admin, "SELECT count(*) FROM projection.feed_receipt"));
+        await CheckQueue(publisher, "samples=2 AND published=2 AND rejected=0");
+        Assert.Equal(0L, await Scalar(admin, pending));
+    }
+
+    [Theory]
+    [InlineData("feed")]
+    [InlineData("outbox")]
+    public async Task FreshPricePublishesWhileAnotherReplayIsLocked(string locked)
+    {
+        var db = await fixture.CreateDatabase();
+        await using var feeds = new RefreshDb(fixture, db);
+        await using var admin = await fixture.Connect(db);
+        await using var publisher = await fixture.Connect(db, "test_projection");
+        await Execute(publisher, "SET lock_timeout='2s'");
+        var time = FeedTime;
+        await StageMakerReplay(feeds, admin, time);
+        await feeds.Register("shop", false);
+        Assert.Equal("queued", await feeds.Receive("shop", FeedFixture.List(time, 420)));
+        var prior = (long)(await VersionAt(admin))!;
+        const string pending = "SELECT count(*) FROM ingestion.outbox WHERE source='maker'";
+        await using (var tx = await admin.BeginTransactionAsync(Cancel))
+        {
+            var sql = locked == "feed"
+                ? "SELECT 1 FROM ingestion.feed WHERE source='maker' FOR UPDATE"
+                : "SELECT 1 FROM ingestion.outbox WHERE source='maker' FOR UPDATE";
+            Assert.Equal(1, await Scalar(admin, sql));
+            Assert.Equal("published", await Scalar(publisher, "SELECT projection.apply_next()"));
+            Assert.Equal(prior + 1, await VersionAt(admin));
+            Assert.Equal(420, (await feeds.Read()).Listings.Single().Quote.Price);
+            Assert.Equal(1L, await Scalar(admin, pending));
+            await tx.RollbackAsync(Cancel);
+        }
+        Assert.Equal("idle", await feeds.Publish());
+        Assert.Equal(0L, await Scalar(admin, pending));
+        Assert.Equal(prior + 1, await VersionAt(admin));
+        Assert.Equal(2L, await Scalar(admin, "SELECT count(*) FROM projection.feed_receipt"));
+        await CheckQueue(publisher, "samples=2 AND published=2 AND rejected=0");
+    }
+
+    [Theory]
+    [InlineData("previous")]
+    [InlineData("current")]
+    [InlineData("wrong-event")]
+    [InlineData("other-source")]
+    [InlineData("wrong-grant")]
+    [InlineData("wrong-schema")]
+    [InlineData("wrong-revision")]
+    [InlineData("gap")]
+    public async Task FeedReplayRequiresAnExactReceipt(string scenario)
+    {
+        var db = await fixture.CreateDatabase();
+        await using var feeds = new RefreshDb(fixture, db);
+        await using var admin = await fixture.Connect(db);
+        var time = FeedTime;
+        await feeds.Register("maker", true);
+        await feeds.Import("maker", FeedFixture.List(time, null));
+        await feeds.Register("shop", false);
+        Assert.Equal("queued", await feeds.Receive("shop", FeedFixture.List(time, 500)));
+        await Execute(admin, "CREATE TEMP TABLE first_delivery AS TABLE ingestion.outbox");
+        Assert.Equal("published", await feeds.Publish());
+        await Due(admin, "shop");
+        Assert.Equal("queued", await feeds.Receive("shop", FeedFixture.List(time.AddMinutes(1), 480)));
+        await Execute(admin, "CREATE TEMP TABLE second_delivery AS TABLE ingestion.outbox");
+        Assert.Equal("published", await feeds.Publish());
+
+        Task<object?> Snapshot() => Scalar(admin, """
+            SELECT jsonb_build_array(
+                (SELECT to_jsonb(c) FROM projection.checkpoint c),
+                (SELECT to_jsonb(f) FROM ingestion.feed f WHERE source='shop'),
+                (SELECT to_jsonb(i) FROM ingestion.current_input i WHERE source='shop'),
+                (SELECT jsonb_agg(r ORDER BY revision) FROM projection.feed_receipt r WHERE source='shop'),
+                (SELECT jsonb_agg(s ORDER BY slot) FROM projection.feed_sample s),
+                (SELECT jsonb_agg(p ORDER BY to_jsonb(p)) FROM projection.price_sample p))::text
+            """);
+        var state = await Snapshot();
+        Assert.NotNull(state);
+        Assert.Equal(480, (await feeds.Read()).Listings.Single().Quote.Price);
+        // Deliberately restore a delivered event. A normal collection always queues the next revision.
+        var change = scenario switch
+        {
+            "wrong-event" => "event_id=gen_random_uuid()",
+            "other-source" => "event_id=(SELECT event_id FROM projection.feed_receipt WHERE source='maker')",
+            "wrong-grant" => "grant_version=grant_version+1",
+            "wrong-schema" => "schema_version=2",
+            "wrong-revision" => "revision=2",
+            "gap" => "revision=4",
+            _ => null
+        };
+        if (change != null) await Execute(admin, "UPDATE first_delivery SET " + change);
+        await Execute(admin, scenario == "current" ? "INSERT INTO ingestion.outbox TABLE second_delivery" :
+            "INSERT INTO ingestion.outbox TABLE first_delivery");
+        const string pending = "SELECT count(*) FROM ingestion.outbox WHERE source='shop'";
+        Assert.Equal(1L, await Scalar(admin, pending));
+        Assert.Equal("idle", await feeds.Publish());
+        Assert.Equal(state, await Snapshot());
+        Assert.Equal(480, (await feeds.Read()).Listings.Single().Quote.Price);
+        await Due(admin, "shop");
+        var next = await feeds.Receive("shop", FeedFixture.List(time.AddMinutes(2), 460));
+        if (change != null)
+        {
+            Assert.Equal("idle", next);
+            Assert.Equal(1L, await Scalar(admin, pending));
+            return;
+        }
+        Assert.Equal("queued", next);
+        Assert.Equal(3L, await Scalar(admin, "SELECT revision FROM ingestion.outbox WHERE source='shop'"));
+        Assert.Equal("published", await feeds.Publish());
+        Assert.Equal(460, (await feeds.Read()).Listings.Single().Quote.Price);
+        Assert.Equal(3L, await Scalar(admin, "SELECT count(*) FROM projection.feed_receipt WHERE source='shop'"));
+        Assert.Equal(0L, await Scalar(admin, pending));
+    }
+
     [Theory]
     [InlineData("rejected")]
     [InlineData("gap")]

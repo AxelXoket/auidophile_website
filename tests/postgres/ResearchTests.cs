@@ -283,7 +283,7 @@ public sealed partial class CatalogTests
         Assert.Equal("processed", await new ResearchWorker(source, provider).RunOnce(Cancel));
         var doc = await State(client, id, "Completed", "Settled");
         Assert.Equal("s12-pro", (string)doc["report"]!["choices"]![0]!["variantId"]!);
-        async Task<string[]> Events(string? last, int expected)
+        async Task<string[]> Events(string? last, int expected, long first = 1)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, $"research/{id}/events");
             if (last != null) request.Headers.Add("Last-Event-ID", last);
@@ -295,27 +295,42 @@ public sealed partial class CatalogTests
             ResponseTests.Headers(response);
             Assert.Equal("no", Assert.Single(response.Headers.GetValues("X-Accel-Buffering")));
             var frames = (await response.Content.ReadAsStringAsync(Cancel)).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
-            return frames.Select(frame =>
+            return frames.Select((frame, index) =>
             {
                 var lines = frame.Split('\n');
                 Assert.Equal("event: status", lines[1]);
                 var item = JsonNode.Parse(lines[2]["data: ".Length..])!;
                 Assert.Equal(id, (Guid)item["id"]!);
-                Assert.Equal($"id: {id}:{item["sequence"]}", lines[0]);
+                Assert.Equal(first + index, (long)item["sequence"]!);
+                Assert.Equal($"id: {id}:{first + index}", lines[0]);
                 Assert.Equal(lines[0][4..], (string)item["eventId"]!);
+                if (last != null) TestContext.Current.TestOutputHelper!.WriteLine(
+                    $"resumed sequence={item["sequence"]} state={item["data"]!["state"]}");
                 Assert.Null(item["report"]);
                 return (string)item["data"]!["state"]!;
             }).ToArray();
         }
         Assert.Equal(new[] { "Created", "Authorized", "Queued", "Running", "Completed" }, await Events(null, 200));
-        Assert.Equal(new[] { "Running", "Completed" }, await Events($"{id}:3", 200));
+        Assert.Equal(new[] { "Running", "Completed" }, await Events($"{id}:3", 200, first: 4));
         await Events($"{id}:5", 204);
         await Events($"{id}:6", 410);
         await Events($"{Guid.NewGuid()}:1", 410);
         await Execute(admin, "DELETE FROM research.event WHERE sequence=1");
         await Events($"{id}:1", 410);
+        var current = await State(client, id, "Completed", "Settled");
+        Assert.Equal(id, (Guid)current["id"]!);
+        Assert.Equal(5L, (long)current["sequence"]!);
+        Assert.True(JsonNode.DeepEquals(doc["report"], current["report"]));
+        Assert.True(JsonNode.DeepEquals(doc["cost"], current["cost"]));
+        await Events($"{id}:{current["sequence"]}", 204);
         Assert.Equal(1, provider.Calls);
-        Assert.Equal(1L, await Scalar(admin, "SELECT count(*) FROM billing.reservation"));
+        var jobs = await Scalar(admin, "SELECT count(*) FROM research.job");
+        Assert.Equal(1L, jobs);
+        Assert.Equal(id, await Scalar(admin, "SELECT id FROM research.job"));
+        var reservations = await Scalar(admin, "SELECT count(*) FROM billing.reservation");
+        Assert.Equal(1L, reservations);
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"resume jobs={jobs} reservations={reservations} calls={provider.Calls} sequence={current["sequence"]}");
         await Execute(admin, "SELECT rights.change_grant('demo',2,0,now())");
         Assert.Null((await State(client, id, "Completed", "Settled"))["report"]);
     }

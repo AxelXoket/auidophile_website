@@ -70,6 +70,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [036](../database/036_operations.sql) | [Operation summaries](#operation-summaries) |
 | [037](../database/037_payments.sql) | [Payment records and closed sales](../services/accounts/README.md#payment-records) |
 | [038](../database/038_payment_summary.sql) | [Payment summary](#operation-summaries) |
+| [039](../database/039_feed_replay.sql) | [Repeated feed events](#refresh-and-recovery) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -222,6 +223,8 @@ This [ItemList](https://schema.org/ItemList) profile expects a complete list in 
 - Corroboration requires a manufacturer and a second document with a different source root, domain, and normalized content digest. Changing titles or order is insufficient. Identical lists count as a single piece of evidence even if they come from independent sources. A conflict excludes the product from the public catalog. Personal collection records remain.
 
 ## Refresh and Recovery
+
+Normal collection queues the next revision. A restored delivery can occupy the source's only queue slot. After migration 039, each pass runs normal publication first, then releases at most one unlocked slot for a repeated delivery. The source, grant version, revision and event ID must match an existing receipt. The receipt contains no document digest. It requires a current grant and a supported schema. A revision gap or an unproven event stays queued. Cleanup keeps the normal result, including `idle`, and adds no publication or timing sample. A later collection can submit the next revision.
 
 The collector connects directly to the approved HTTPS address. The connector disables cookies and proxies. It rejects redirects, private network destinations, and query parameters. This version requires a public IPv4 address. Product timestamps come from the source's UTC observation. A 304 confirms the same content and preserves the price timestamp. Offers leave current results after 30 minutes. Evidence expires after two days without confirmation.
 
