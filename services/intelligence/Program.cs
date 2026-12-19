@@ -14,7 +14,7 @@ if (args is not (["local"] or ["local", "--once"]) ||
 var database = new NpgsqlConnectionStringBuilder(connection);
 if (database.Host is not ("127.0.0.1" or "::1") && database.SslMode != SslMode.VerifyFull)
     throw new InvalidOperationException("Remote PostgreSQL requires SSL Mode=VerifyFull.");
-await using var data = NpgsqlDataSource.Create(database.ConnectionString);
+await using var data = ResearchWorker.CreateSource(database);
 var worker = new ResearchWorker(data, new LocalResearch());
 if (args.Length == 2)
 {

@@ -20,7 +20,7 @@ internal sealed class MembershipInbox : IAsyncDisposable
     {
         if (signingKey.Length != 32) throw new ArgumentException("Expected a 256-bit signing key.");
         key = signingKey.ToArray();
-        data = NpgsqlDataSource.Create(connection);
+        data = new NpgsqlDataSourceBuilder(connection) { Name = "membership" }.Build();
     }
 
     private static readonly JsonSerializerOptions Protocol = new()

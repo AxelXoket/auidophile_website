@@ -199,6 +199,7 @@ internal static class AccessEndpoints
             IsPersistent = remember, AllowRefresh = false,
             ExpiresUtc = DateTimeOffset.UtcNow.AddHours(remember ? 720 : 8)
         });
+        AccessEvents.MarkSignIn(http);
     }
 
     private static async Task<IResult> Enroll(Proof input, AccountSession session, AccessSecurity access,

@@ -12,6 +12,14 @@ The [account API contract](../../contracts/accounts-api.yaml) defines account op
 
 The service checks membership on each private operation and before each status event. If processing is disabled, new jobs return 503. Saved headphones stay in the collection after Premium expires. Deleting the account also removes research jobs and events. A separate cost record retains the job identifier and amounts for reconciliation without the account ID or question.
 
+## Database Startup
+
+Use one explicit database, login and host in `ACCOUNT_DATABASE`. Require `SSL Mode=VerifyFull` except on numeric loopback (`127.0.0.1` or `::1`). Invalid connection settings return exit code 2. The service sets the search path to `pg_catalog`.
+
+Before listening, the service uses its application pool to check a writable session, direct inherited access to `catalog_account`, row security, required functions and collection permissions. It rejects elevated role flags, other role memberships, delegation and unexpected access to application data. A failed check or database timeout returns exit code 1. The startup check has an eight-second cancellation budget. It does not monitor later permission changes. Request handlers still check access on each operation.
+
+Use a dedicated login without creation rights in any schema, including unrelated schemas. Do not grant permission to delegate access. Keep the collection policy from migration 001 intact. Startup checks the PostgreSQL 18 rendering of its read and write predicates. Recheck this contract before a database major upgrade or a policy change.
+
 ## Active Sessions
 
 Apply [025](../../database/025_sessions.sql) before starting this version. Call `GET /api/v1/sessions?page=1` from any signed-in account. Each private page lists up to 25 active sessions, newest first. Continue while `hasMore` is true. Opening or closing a session can change later pages. Older records can have a null sign-in time and appear last. Dates outside UTC years 0001 to 9999 stop the response with 503.
@@ -127,6 +135,31 @@ Use a standard TOTP app with SHA-1 and a 30-second period. The server allows one
 
 - `PUT /api/v1/collection/{id}` saves a published variant once. `GET /api/v1/collection` lists the saved variants. A delisted variant returns `available: false` and can still be removed with `DELETE /api/v1/collection/{id}`.
 - `POST /api/v1/logout` ends the current session. `DELETE /api/v1/me` permanently deletes the account, all sessions, and the personal collection.
+
+## Access Events
+
+The optional .NET event source `Catalog-Access` checks for listeners when a request enters the application.
+If none are active then, the request produces no access event, even with HTTP metrics enabled.
+For an eligible request, listeners active at completion can receive event 1 (`Access`).
+This decision applies to the source as a whole. A replacement listener can receive the final event.
+Its payload has three fields, an integer `status`, a fixed `operation` name and a fixed `outcome`.
+Runtime trace metadata such as time, process and activity identifiers is separate.
+A listener failure can produce a runtime diagnostic (event 0) containing exception text.
+Any future export must allow only event 1 from this source and its three approved fields.
+Discard diagnostics and runtime metadata before export.
+There is no application log file, trace collection service or remote export here.
+Review the listener, access controls, trace metadata and retention before collecting events.
+
+A Google redirect starts the flow. Registration acceptance, email verification and a pending second factor
+are separate outcomes. A sign-in event requires the application to finish issuing the session cookie
+and return the expected success status. This cannot confirm that the browser received or kept the cookie.
+An interrupted response keeps the interruption outcome, even after headers started.
+Status zero means the application ended without a usable response code.
+
+The same source reports denied requests, rate limits, selected input errors, server failures,
+authenticator confirmation, sign-out and account removal. Denials do not identify the underlying reason.
+Routine reads, unknown URLs returning 404 and requests rejected before the application pipeline
+are outside this event stream. It does not provide a durable account audit trail.
 
 ## Deployment Limits
 

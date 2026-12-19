@@ -15,6 +15,7 @@ public static class AccountServer
 {
     private const string Google = "Google";
     private const string Issuer = "https://accounts.google.com";
+    private const string Callback = "/auth/google/callback";
 
     public static void Configure(WebApplicationBuilder builder, Uri origin, string connection,
         string? clientId, string? clientSecret, AccessOptions? access = null)
@@ -31,7 +32,7 @@ public static class AccountServer
         });
         var services = builder.Services;
         services.AddSingleton(origin);
-        services.AddSingleton(_ => NpgsqlDataSource.Create(connection));
+        services.AddSingleton(_ => new NpgsqlDataSourceBuilder(connection) { Name = "accounts" }.Build());
         services.AddScoped<AccountSession>();
         services.AddSingleton(access ?? new AccessOptions(RandomNumberGenerator.GetBytes(32)));
         services.AddSingleton(TimeProvider.System);
@@ -69,7 +70,7 @@ public static class AccountServer
                 options.Authority = Issuer;
                 options.ClientId = clientId;
                 options.ClientSecret = clientSecret;
-                options.CallbackPath = "/auth/google/callback";
+                options.CallbackPath = Callback;
                 options.RemoteSignOutPath = PathString.Empty;
                 options.SignedOutCallbackPath = PathString.Empty;
                 options.ResponseType = "code";
@@ -120,6 +121,9 @@ public static class AccountServer
     {
         var app = builder.Build();
         var origin = app.Services.GetRequiredService<Uri>();
+        bool google = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationOptions>>()
+            .Value.Schemes.Any(s => s.Name == Google);
+        app.MeasureRequests("accounts", google ? Callback : null, AccessEvents.Log);
         app.UseApiResponses();
         app.Use(async (http, next) =>
         {
@@ -138,7 +142,7 @@ public static class AccountServer
             }
         });
         app.UseAuthentication();
-        AccountEndpoints.Map(app);
+        AccountEndpoints.Map(app, google);
         return app;
     }
 }

@@ -10,7 +10,7 @@ namespace Catalog.Accounts;
 
 internal static class AccountEndpoints
 {
-    public static void Map(WebApplication app)
+    public static void Map(WebApplication app, bool google)
     {
         RouteGroupBuilder Protected(bool premiumOnly = false, bool closing = false)
         {
@@ -36,8 +36,7 @@ internal static class AccountEndpoints
         member.MapPut("/collection/{id}", Save);
         member.MapDelete("/collection/{id}", Remove);
         var closing = Protected(closing: true);
-        AccessEndpoints.Map(app, closing, app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticationOptions>>()
-            .Value.Schemes.Any(s => s.Name == "Google"));
+        AccessEndpoints.Map(app, closing, google);
         closing.MapPost("/logout", (HttpContext http, AccountSession session) => Close(http, session, false));
         closing.MapDelete("/sessions", EndSessions);
         closing.MapDelete("/me", (HttpContext http, AccountSession session) => Close(http, session, true));

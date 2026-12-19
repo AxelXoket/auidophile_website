@@ -5,6 +5,9 @@ using Npgsql;
 
 internal static class Operations
 {
+    internal static NpgsqlDataSource WorkerSource(NpgsqlConnectionStringBuilder settings) =>
+        new NpgsqlDataSourceBuilder(settings.ConnectionString) { Name = "catalog.worker" }.Build();
+
     private static readonly Meter Meter = new("Catalog.Worker");
     private static readonly Counter<long> Runs = Meter.CreateCounter<long>("catalog.worker.runs");
     private static readonly Histogram<double> Duration = Meter.CreateHistogram<double>("catalog.worker.duration", "s",
@@ -100,8 +103,9 @@ internal static class Operations
                 return 2;
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            await using var db = new NpgsqlConnection(settings.ConnectionString);
-            await db.OpenAsync(timeout.Token);
+            await using var source = new NpgsqlDataSourceBuilder(settings.ConnectionString)
+                { Name = "catalog.observer" }.Build();
+            await using var db = await source.OpenConnectionAsync(timeout.Token);
             await using var check = new NpgsqlCommand(Observer, db);
             if (await check.ExecuteScalarAsync(timeout.Token) is not true) return Unavailable();
             var sql = mode == "stats" ? "SELECT operations.stats()::text" : "SELECT operations.costs()::text";

@@ -12,5 +12,6 @@
     <Compile Include="../LoopbackClient.cs" Link="LoopbackClient.cs" />
     <Compile Include="../FeedFixture.cs" Link="FeedFixture.cs" />
     <Compile Include="../../worker/Operations.cs" Link="Operations.cs" />
+    <Compile Include="../../worker/ReaderDatabase.cs" Link="ReaderDatabase.cs" />
   </ItemGroup>
 </Project>

@@ -74,7 +74,7 @@ if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.V
     return 2;
 }
 
-await using var data = NpgsqlDataSource.Create(settings.ConnectionString);
+await using var data = Operations.WorkerSource(settings);
 if (args is ["photos", var variant])
 {
     if (Environment.GetEnvironmentVariable("CATALOG_PHOTOS") is not { Length: > 0 } directory ||

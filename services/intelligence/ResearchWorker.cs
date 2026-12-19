@@ -17,6 +17,9 @@ public interface IResearchProvider
 
 public sealed class ResearchWorker(NpgsqlDataSource data, IResearchProvider provider)
 {
+    internal static NpgsqlDataSource CreateSource(NpgsqlConnectionStringBuilder database) =>
+        new NpgsqlDataSourceBuilder(database.ConnectionString) { Name = "research" }.Build();
+
     private sealed record Context(long Rights, long Version, Variant[] Variants, string Proof, bool Missing,
         string Route, long Ceiling, string Operation, ResearchIntent Intent);
 

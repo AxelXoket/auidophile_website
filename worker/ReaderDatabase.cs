@@ -45,7 +45,7 @@ internal static class ReaderDatabase
 
             settings.SearchPath = "pg_catalog";
             settings.Options = (settings.Options + " -c default_transaction_read_only=on").TrimStart();
-            return NpgsqlDataSource.Create(settings.ConnectionString);
+            return new NpgsqlDataSourceBuilder(settings.ConnectionString) { Name = "catalog.read" }.Build();
         }
         catch (Exception error) when (error is ArgumentException or FormatException or OverflowException or
             InvalidOperationException or NotSupportedException)

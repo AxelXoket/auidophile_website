@@ -13,36 +13,43 @@ public sealed partial class CatalogTests
     {
         private readonly Process process;
 
-        public WorkerProcess(string mode, string database, bool once = false, string? input = null,
-            string? photo = null, string? directory = null, string? observer = null)
+        internal static ProcessStartInfo Command(bool input = false, bool errors = true)
         {
-            var worker = Executable(mode);
             var host = Environment.GetEnvironmentVariable("DOTNET_ROOT");
             var info = new ProcessStartInfo
             {
                 FileName = host == null ? "dotnet" : Path.Combine(host, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"),
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = input != null,
-                RedirectStandardError = mode is "stats" or "costs" or "serve", CreateNoWindow = true
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = input,
+                RedirectStandardError = errors, CreateNoWindow = true
             };
-            info.ArgumentList.Add(worker);
+            info.Environment.Clear();
+            foreach (var key in new[] { "PATH", "SystemRoot", "TEMP", "TMP", "DOTNET_ROOT", "DOTNET_CLI_HOME" })
+                info.Environment[key] = Environment.GetEnvironmentVariable(key);
+            info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            foreach (var key in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "PIP_INDEX_URL", "npm_config_registry" })
+                info.Environment[key] = "http://127.0.0.1:1";
+            info.Environment["NO_PROXY"] = "";
+            return info;
+        }
+
+        internal WorkerProcess(ProcessStartInfo command) => process = Process.Start(command)!;
+
+        public WorkerProcess(string mode, string database, bool once = false, string? input = null,
+            string? photo = null, string? directory = null, string? observer = null)
+        {
+            var info = Command(input != null, mode is "stats" or "costs" or "serve");
+            info.ArgumentList.Add(Executable(mode));
             info.ArgumentList.Add(mode);
             if (once) info.ArgumentList.Add("--once");
-            info.Environment.Clear();
             if (photo != null)
             {
                 info.ArgumentList.Add(photo);
                 info.Environment["CATALOG_CONTACT_SITE"] = ContactSite;
             }
             if (directory != null) info.Environment["CATALOG_PHOTOS"] = directory;
-            foreach (var key in new[] { "PATH", "SystemRoot", "TEMP", "TMP", "DOTNET_ROOT", "DOTNET_CLI_HOME" })
-                info.Environment[key] = Environment.GetEnvironmentVariable(key);
-            info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             info.Environment[mode == "local" ? "RESEARCH_DATABASE" : "CATALOG_DATABASE"] = database;
             if (observer != null) info.Environment["CATALOG_OBSERVER_DATABASE"] = observer;
             info.Environment["CATALOG_PORT"] = "0";
-            foreach (var key in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "PIP_INDEX_URL", "npm_config_registry" })
-                info.Environment[key] = "http://127.0.0.1:1";
-            info.Environment["NO_PROXY"] = "";
             process = Process.Start(info)!;
             if (input != null)
             {

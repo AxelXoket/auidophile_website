@@ -12,6 +12,7 @@ public static class CatalogEndpoints
         Func<CatalogRead, CancellationToken, Task<Snapshot>> read, TimeProvider clock,
         Func<IReadOnlyDictionary<string, ProductPhoto>?> currentPhotos, bool synthetic = true)
     {
+        app.MeasureRequests("catalog");
         app.UseApiResponses();
         app.Use(async (http, next) =>
         {

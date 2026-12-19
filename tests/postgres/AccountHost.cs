@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -23,17 +24,24 @@ internal sealed class AccountHost : IAsyncDisposable
 {
     private readonly Uri origin = new("https://127.0.0.1");
     private readonly WebApplication app;
+    internal IMeterFactory Meters => app.Services.GetRequiredService<IMeterFactory>();
+    internal NpgsqlDataSource Database => app.Services.GetRequiredService<NpgsqlDataSource>();
+    internal bool Started => app.Lifetime.ApplicationStarted.IsCancellationRequested;
+    internal Task<bool> TryStart() => AccountDatabase.StartAsync(app, Cancel);
     private readonly X509Certificate2 certificate;
     private readonly GoogleTransport google = new();
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    internal static X509Certificate2 Certificate()
+    // Windows TLS needs a key handle that survives certificate handoff to Kestrel.
+    internal static X509Certificate2 Certificate() =>
+        X509CertificateLoader.LoadPkcs12(TestCertificate(null), null);
+
+    internal static byte[] TestCertificate(string? password)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
-        // Windows TLS needs a key handle that survives certificate handoff to Kestrel.
-        return X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), null);
+        return generated.Export(X509ContentType.Pfx,password);
     }
 
     public AccountHost(string connection, int pool = 1, Action<IServiceCollection>? configure = null,
