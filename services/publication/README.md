@@ -8,6 +8,31 @@ When rights change, the publisher removes records from older grant versions. Eve
 
 The [publication checks](tests/PublicationChecks.cs) cover sequence gaps, replays, invalid prices, accessories, conflicts, expiry, and revocation. See [Verification](../../README.md#verification).
 
+## Publication decisions
+
+Apply [032](../../database/032_claims.sql) after 031. Use the rights role for a single product. For example, inspect the current evidence and the first page of decisions in the same snapshot.
+
+```sql
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT * FROM rights.current_claims('s12-pro', '{"Market":"DE","ShipTo":"FR","Currency":"EUR"}');
+SELECT * FROM rights.claim_history('s12-pro');
+COMMIT;
+```
+
+Omit the destination to exclude prices. A result includes the observation time when known, the unit where applicable, the current publication and rights versions, and the evidence still permitted for use. A live result expires no later than its earliest identity proof. Always recheck rights when reading. A review, rejection or correction can take effect sooner. Offer totals stay unknown when shipping cannot be confirmed.
+
+Feed receipts identify a published revision. Recorded field observations alone do not prove a specification. An automatic check identifies its publication only while both original proofs still qualify. Corrections can keep the value visible with different proof. Curated models have no feed receipts. Risk labels describe the type of review, and do not grant publication rights.
+
+The history lists up to 50 decisions, newest number first. Pass the last number as the second argument to fetch older rows. It retains decision metadata for fields, checks, text and approved device documents. It stores no document body, URL or model response. Cleanup can record a withdrawal after reads have already stopped. Earlier check decisions retain their original time and have unknown publication and rights versions. Existing feeds gain a receipt on their next published revision.
+
+Apply [034](../../database/034_context_claims.sql) after 033 to include reviewed opinions and current notices. The local summary considers up to 120 recent observations and filters copies before grouping. It omits private contributor and original-document identifiers. A notice needs both current receipts, its exact destination and an active delivery period. A notice approval has its own ticket and does not advance the public catalog version. It has no hardware number or catalog publication number in history. Consent to receive a notice is checked separately during delivery.
+
+## Hardware identity
+
+Apply [033](../../database/033_hardware_identity.sql) before resuming the workers. Recheck live part numbers and call `rights.bind_hardware` with a higher revision for existing live bindings. Their original manufacturer part number was never recorded. Until then, hardware evidence and research that depends on the binding are unavailable. Existing curated bindings remain usable. A later change of part number requires a new review even if the public name and GTIN match. A price update with the same part number preserves the binding.
+
+See the [migration test](../../tests/postgres/ClaimMigrationTests.cs) and [decision tests](../../tests/postgres/ClaimTests.cs).
+
 ## Reviewed catalog text
 
 Apply [031](../../database/031_catalog_text.sql) after the earlier migrations. Only the rights role can publish approved plain text. Review the wording, source license, exact citation and hardware revision first. Keep personal details and private conversations out of the text. An excerpt reflects its source's view. It cannot certify a specification or change a price.

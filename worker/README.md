@@ -60,6 +60,12 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [026](../database/026_page_grants.sql) | [Page and photo permissions](../services/public-api/README.md#database-reads) |
 | [027](../database/027_photo_import.sql) | [Original photo import](#original-photo-import) |
 | [028](../database/028_feed_health.sql) | [Feed timing](#feed-timing) |
+| [029](../database/029_projection_rebuild.sql) | [Rebuild the catalog](../services/publication/README.md#rebuild-a-catalog) |
+| [030](../database/030_reference_rates.sql) | [Reference rates](../services/publication/README.md#reference-rates) |
+| [031](../database/031_catalog_text.sql) | [Reviewed catalog text](../services/publication/README.md#reviewed-catalog-text) |
+| [032](../database/032_claims.sql) | [Publication decisions](../services/publication/README.md#publication-decisions) |
+| [033](../database/033_hardware_identity.sql) | [Hardware identity](../services/publication/README.md#hardware-identity) |
+| [034](../database/034_context_claims.sql) | [Opinions and notices](../services/publication/README.md#publication-decisions) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 

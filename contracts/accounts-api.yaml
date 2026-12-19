@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog Accounts API
-  version: 1.13.0
+  version: 1.14.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -523,7 +523,7 @@ paths:
       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
     get:
       operationId: readResearch
-      description: Premium only. Retrieve status for either operation. A withdrawn or outdated report is hidden.
+      description: Premium only. An outdated report stays hidden. Eligible research can include a separate summary of current evidence without a new charge.
       responses:
         '200':
           description: Job and accounting status.
@@ -1043,7 +1043,53 @@ components:
                 maxItems: 4
                 uniqueItems: true
                 items: { type: string }
+    CurrentEvidence:
+      type: object
+      description: Each variant appears at most once, with its lowest eligible delivered total when available.
+      additionalProperties: false
+      required: [basis, items]
+      properties:
+        basis: { const: current-evidence }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [variantId, offer, facts, opinions, measurements, issueGroups]
+            properties:
+              variantId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+              fit: { $ref: '#/components/schemas/ListeningFit' }
+              offer: { $ref: '#/components/schemas/AdviceOffer' }
+              facts:
+                type: array
+                maxItems: 5
+                items: { $ref: '#/components/schemas/AdviceFact' }
+              opinions: { $ref: '#/components/schemas/OpinionSummary' }
+              measurements: { $ref: '#/components/schemas/ResearchMeasurements' }
+              issueGroups:
+                type: array
+                uniqueItems: true
+                maxItems: 120
+                items: { type: integer, minimum: 0, maximum: 119 }
+            anyOf:
+              - properties: { offer: { type: object } }
+              - properties: { facts: { minItems: 1 } }
+              - properties: { opinions: { properties: { groups: { minItems: 1 } } } }
+              - properties: { measurements: { properties: { series: { minItems: 1 } } } }
     JobStatus:
+      if: { required: [reassessment] }
+      then:
+        properties:
+          operation: { const: research }
+          state: { const: Completed }
+          report: { type: 'null' }
+          cost:
+            properties:
+              state: { const: Settled }
+              spentMicros: { type: integer }
       allOf:
         - { $ref: '#/components/schemas/JobReceipt' }
         - type: object
@@ -1059,6 +1105,7 @@ components:
                 ceilingMicros: { type: integer, minimum: 1 }
                 spentMicros: { type: [integer, 'null'], minimum: 0 }
             events: { type: 'null' }
+            reassessment: { $ref: '#/components/schemas/CurrentEvidence' }
             report:
               type: [object, 'null']
               required: [lang, choices, gaps]

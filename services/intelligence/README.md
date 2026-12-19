@@ -119,6 +119,10 @@ Read the URL in `Location` to get job status, cost status and any current report
 
 ## History and Refresh
 
+After [035](../../database/035_reassessment.sql), open `GET /api/v1/research/{id}` to check a completed research job. If the evidence changed, the original report stays hidden. A settled job with a current evidence format may return `reassessment` beside `report: null`. Show it as current evidence. It contains up to five products with live evidence under the original filters and source permissions. It omits previous recommendations, their reasons, collection matches and excluded products.
+
+The read recomputes offers, verified specifications, reviewed observations and comparable measurement samples locally. It makes no provider request, writes no report and creates no charge. When nothing qualifies, the field is absent. Assistant messages, history lists and event streams never include this summary. See the [reassessment tests](../../tests/postgres/ReassessmentTests.cs).
+
 Apply [016](../../database/016_library.sql) after 015. An active Premium session can call `GET /api/v1/research`. The first page holds up to 20 jobs. When `next` contains an ID, use `?before=<id>` for older entries. Only research requests appear here. Open a job through its private status URL to check the latest evidence rights. A completed job may have no readable report.
 
 The allowance includes outstanding reservations for both chat and research. An unresolved charge counts at least its reservation, or the larger observed amount. The UTC day and month use job creation time. Slot and budget counts are a snapshot. Submission checks the limits again. A disabled policy leaves existing entries readable with a null allowance.
