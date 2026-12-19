@@ -54,6 +54,32 @@ The [contract](../../contracts/accounts-api.yaml) covers four sections for both 
 
 Use the lowercase UUID exactly as returned for watches and requests. An invalid cursor returns 422. If access expires while a page is being built, sign in again. A malformed destination, unsupported listening term or invalid field type stops the page with 503. Neither error includes an attachment.
 
+## Payment Records
+
+Sales are closed. Signed-in clients read `GET /api/v1/membership/sales`. Hide purchase controls when `available` is false. No price, currency, market, checkout session or payment connector is configured. This does not affect existing access, cancellation or free collections.
+
+[Migration 037](../../database/037_payments.sql) separates the sales ledger from research costs. Each immutable price version specifies its plan, cadence through that plan, provider, sales market, currency and positive integer amount in minor units. Create a new version to change a price. The sales market is independent of catalog and shipping filters. Only an explicitly listed price can start an internal order. A price listing cannot enable browser checkout.
+
+- Trusted enrollment associates an existing membership reference with opaque customer and subscription IDs. The adapter must map external IDs consistently within its provider namespace.
+- `catalog_payments` reserves a server-issued operation for that binding and price. Exact retries return 200, new reservations 201 and conflicting reuse 409. Resolve an uncertain charge by its original operation ID before attempting another payment.
+- [PaymentInbox](PaymentInbox.cs) verifies the exact message, delivery ID and time before reading a payment change or subscription snapshot. The two channels need separate keys and database roles. These are internal messages. They do not verify a payment provider's native signature. No public payment handler is registered.
+- A capture records money once per transaction. Each refund has its own key. The sum cannot exceed the capture. A refund delivered first needs reconciliation after capture. Refunds alone do not decide access.
+- Only `catalog_settlement` can send a verified snapshot through the new reconciliation function. It checks the transaction, currency, amount and cadence before calling migration 021. A mismatch in currency or amount records a discrepancy without granting access or issuing a refund. A newer paid period needs a fresh, unrefunded capture. Final revocation prevents reuse of orders reserved before cancellation. Closing sales does not discard earlier orders.
+- A rejected first charge leaves the order pending. A separately signed snapshot can record a price difference and bind its transaction ID to this order. A transaction already assigned to another order cannot create a second record. A matching snapshot alone cannot change access while payment is pending.
+- Account deletion detaches the membership reference. The ledger can record a late capture or refund for the original order. Subscription reconciliation returns 404 and cannot restore access. Retained opaque identifiers, amounts, receipts and discrepancies may still be linkable. Approve retention, access and erasure policies before connecting any provider.
+
+The new payment path consumes a second capture only when a confirmed period extends both the paid term and any current access. An unchanged or earlier end leaves the capture available for a corrected snapshot. Migration 021 still accepts an unchanged end for a separate signed membership update.
+
+The ledger checks the five-minute signature window after locking the purchase and again after writes that can wait on a competing transaction. If the signature expires during that wait, the changes roll back. The adapter must authenticate the original event again before signing a new delivery.
+
+Disputes use the payment key and share its delivery IDs. The first accepted notice binds a provider and case ID to one captured transaction. A notice before capture returns 409 and can be retried after capture. The adapter must supply an authoritative case revision. Delivery order and signature time do not determine the outcome. A repeated revision must match the original stage, amount and currency.
+
+The latest revision records a warning, opening, win, loss, withdrawal or reversal. The disputed amount and currency may differ from the capture. A dispute does not post a second refund, change the balance or change Premium access. After account deletion, late notices stay with the detached purchase. Apply the same retention review to case IDs and their revision history before enabling live sales.
+
+[Payment tests](../../tests/postgres/PaymentTests.cs) and [dispute tests](../../tests/postgres/DisputeTests.cs) use synthetic prices and signed messages. No payment data leaves the test process and its local database.
+
+Use the same transaction ID for later confirmation of a failed payment. A different transaction requires a new operation. The adapter must check the original outcome before retrying. The reconciliation record binds one snapshot ID to one normalized decision across accounts. It records both expected and observed minor amounts and currencies. The discrepancy view excludes matching snapshots. It contains no raw payload.
+
 ## Membership Status
 
 The status endpoint returns 503 for legacy dates outside UTC years 0001 through 9999. These dates grant no Premium access. Sign-in and free collections remain available. The migration leaves existing records in place. A later confirmed payment can replace an invalid period.

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog Accounts API
-  version: 1.14.1
+  version: 1.15.0
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -301,6 +301,23 @@ paths:
         '409': { description: The cursor is no longer available. Restart this section. }
         '415': { description: Use application/json. }
         '422': { description: Check the section and cursor. }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/membership/sales:
+    get:
+      operationId: readMembershipSales
+      responses:
+        '200':
+          description: Sales are closed. Hide purchase actions and do not infer a price from access.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [available, prices]
+                properties:
+                  available: { type: boolean, const: false }
+                  prices: { type: array, maxItems: 0, items: false }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/membership:
     get:

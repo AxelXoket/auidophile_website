@@ -23,7 +23,7 @@ internal sealed class MembershipInbox : IAsyncDisposable
         data = new NpgsqlDataSourceBuilder(connection) { Name = "membership" }.Build();
     }
 
-    private static readonly JsonSerializerOptions Protocol = new()
+    internal static readonly JsonSerializerOptions Protocol = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, AllowDuplicateProperties = false,
         RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true,
@@ -31,10 +31,15 @@ internal sealed class MembershipInbox : IAsyncDisposable
     };
 
     internal bool Verify(IHeaderDictionary headers, ReadOnlySpan<byte> body, DateTimeOffset now,
+        out Guid id, out DateTimeOffset sent) => VerifySignature(key,headers,body,now,out id,out sent);
+
+    internal static bool VerifySignature(ReadOnlySpan<byte> key, IHeaderDictionary headers,
+        ReadOnlySpan<byte> body, DateTimeOffset now,
         out Guid id, out DateTimeOffset sent)
     {
         id = default;
         sent = default;
+        if (key.Length != 32) return false;
         if (headers["webhook-id"] is not [string token] || !Guid.TryParseExact(token, "D", out id) ||
             id == Guid.Empty || token != id.ToString("D") ||
             headers["webhook-timestamp"] is not [string time] || time.Length != 10 ||
@@ -61,17 +66,22 @@ internal sealed class MembershipInbox : IAsyncDisposable
 
     internal static MembershipEvent? Parse(ReadOnlySpan<byte> body, out DateTimeOffset? paidUntil)
     {
-        paidUntil = null;
         var change = JsonSerializer.Deserialize<MembershipEvent>(body, Protocol);
+        return ValidPeriod(change, out paidUntil) ? change : null;
+    }
+
+    internal static bool ValidPeriod(MembershipEvent? change, out DateTimeOffset? paidUntil)
+    {
+        paidUntil = null;
         if (change == null || change.Reference == Guid.Empty || change.State.Contains('\0') ||
-            change.Cadence?.Contains('\0') == true) return null;
+            change.Cadence?.Contains('\0') == true) return false;
         if (change.PaidUntil is { } timestamp)
         {
             if (!DateTimeOffset.TryParseExact(timestamp, ["yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss'+00:00'"],
-                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end)) return null;
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end)) return false;
             paidUntil = end;
         }
-        return change;
+        return true;
     }
 
     internal async Task<int> Receive(HttpRequest request, TimeProvider time, CancellationToken cancel)
@@ -116,6 +126,8 @@ internal static class Membership
     internal static void Map(WebApplication app, RouteGroupBuilder member)
     {
         member.MapGet("/membership", Status);
+        // A price record alone cannot enable a browser checkout.
+        member.MapGet("/membership/sales", () => Results.Ok(new { available = false, prices = Array.Empty<object>() }));
         // Only a separately configured adapter can deliver verified membership changes.
         if (app.Services.GetService<MembershipInbox>() is not null)
             app.MapPost("/internal/v1/membership/events", Receive);
