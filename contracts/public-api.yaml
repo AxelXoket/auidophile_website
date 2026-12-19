@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog
-  version: 1.7.0
+  version: 1.8.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -161,6 +161,34 @@ paths:
           $ref: '#/components/responses/Products'
         default:
           $ref: '#/components/responses/Problem'
+  /media/products/{id}/{hash}.jpg:
+    servers:
+      - url: /
+    get:
+      operationId: getProductPhoto
+      description: Fetch the current original using the catalog photo URL. Responses are private and must not be stored.
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - name: hash
+          in: path
+          required: true
+          schema: { type: string, minLength: 64, maxLength: 64, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Original JPEG with its license and source.
+          headers:
+            Link:
+              required: true
+              description: The license and describedby relations identify the license and the original source.
+              schema: { type: string }
+          content:
+            image/jpeg: {}
+        '404':
+          $ref: '#/components/responses/Problem'
+          description: The original is missing, no longer matches this URL or cannot be displayed.
+        '503':
+          $ref: '#/components/responses/Problem'
+          description: All download slots are busy or the catalog read failed. The server checks capacity before looking up the photo.
 components:
   parameters:
     lang:

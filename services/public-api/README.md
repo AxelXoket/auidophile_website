@@ -23,6 +23,8 @@ Detail and comparison responses may include `editorial` with up to three [review
 
 Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo.
 
+Use `GET /media/products/{id}/{hash}.jpg` from the server root. A 200 response includes both links in the `Link` header. A missing or withdrawn original returns 404. Both 404 and 503 return `application/problem+json` without photo links. Do not cache these responses.
+
 Direct downloads check the current grant and model before reading the file. The reader verifies the digest and checks access again before writing the response. A later withdrawal cannot retract bytes already sent. Missing or withdrawn content returns 404. An unavailable catalog view returns 503.
 
 Each server accepts four concurrent photo downloads through the response write. At capacity, every matching photo route returns 503 before looking up the key. With a 16 MiB file limit, up to 64 MiB of original bytes can be in active responses. This excludes transport buffers, other requests and memory awaiting collection.

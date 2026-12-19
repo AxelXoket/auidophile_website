@@ -112,7 +112,7 @@ public sealed class AccessEventTests
                 "register" or "verify-email" or "factor" => client.PostAsJsonAsync("/auth/"+scenario,form,Cancel),
                 "session" or "problem" => client.GetAsync("/auth/session",Cancel),
                 "provider" => client.GetAsync("/auth/google",Cancel),
-                "disabled" => client.GetAsync("/auth/google/callback?code=example",Cancel),
+                "disabled" => client.GetAsync("/auth/google/callback?state=sample&code=example",Cancel),
                 "guest" => client.GetAsync("me",Cancel),
                 "assistant" => client.PostAsJsonAsync("assistant/messages",form,Cancel),
                 "logout" => client.PostAsync("logout",null,Cancel),
@@ -123,6 +123,21 @@ public sealed class AccessEventTests
             });
             Assert.Equal(status,(int)response.StatusCode);
             ResponseTests.Headers(response);
+            if (scenario is "provider" or "disabled")
+            {
+                Assert.False(response.Headers.Contains("Set-Cookie"));
+                var bytes = await response.Content.ReadAsByteArrayAsync(Cancel);
+                if (scenario == "disabled")
+                {
+                    Assert.Empty(bytes);
+                    Assert.Null(response.Content.Headers.ContentType);
+                }
+                else
+                {
+                    Assert.Equal("application/problem+json",response.Content.Headers.ContentType?.MediaType);
+                    Assert.Equal(status,(int?)JsonNode.Parse(bytes)!["status"]);
+                }
+            }
         }
         capture.Check(operation,status,outcome);
     }

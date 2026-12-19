@@ -38,7 +38,12 @@ public static class PhotoDeliveryChecks
         using var client = LoopbackClient.Create(new Uri(app.Urls.Single()));
         if (route == "jpeg")
         {
-            var data = await client.GetByteArrayAsync(photo.Info.Url);
+            using var response = await client.GetAsync(photo.Info.Url);
+            That((int)response.StatusCode == 200 && response.Headers.CacheControl?.NoStore == true);
+            That(response.Content.Headers.ContentType?.MediaType == "image/jpeg");
+            var links = string.Join(", ", response.Headers.GetValues("Link"));
+            That(links == $"<{photo.Info.License}>; rel=\"license\", <{photo.Info.Source}>; rel=\"describedby\"");
+            var data = await response.Content.ReadAsByteArrayAsync();
             That(Convert.ToHexStringLower(SHA256.HashData(data)) == photo.Sha256);
             That(snapshots == 1 && reads == 2);
             await Denied(client, photo.Info.Url, 404);

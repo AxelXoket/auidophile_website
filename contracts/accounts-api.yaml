@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog Accounts API
-  version: 1.15.0
+  version: 1.15.1
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -194,7 +194,16 @@ paths:
         '302': { description: Continue with Google using the authorization code flow with PKCE. }
         '403': { $ref: '#/components/responses/Challenge' }
         '429': { $ref: '#/components/responses/Limited' }
-        '503': { $ref: '#/components/responses/Unavailable' }
+        '503':
+          description: Google sign-in is disabled or temporarily unavailable.
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                required: [status, title]
+                properties:
+                  status: { type: integer, const: 503 }
+                  title: { type: string }
   /auth/google/callback:
     get:
       operationId: completeGoogleSignIn
@@ -207,6 +216,7 @@ paths:
         '302': { description: Set the session cookie and return to /api/v1/me. }
         '202': { $ref: '#/components/responses/SecondFactor' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { description: Google sign-in is disabled. The callback has no handler and returns an empty body. }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/preferences/chat-history:
     get:
