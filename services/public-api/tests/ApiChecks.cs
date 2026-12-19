@@ -44,6 +44,57 @@ public static class ApiChecks
             That(Read(full, row.Quote with { DeliveryConfirmed = false }).Single().Total == null);
             return Task.CompletedTask;
         });
+        await Case("reference_price", () =>
+        {
+            var original = source.Read(clock.Now);
+            var row = original.Listings.Single(l => l.Quote.VariantId == "s12-pro");
+            var rate = new ReferenceRate("rates", 1, "https://rates.example/day", new string('a', 64),
+                "EUR", "TRY", 2, 0.1m, clock.Now, clock.Now.AddHours(1), clock.Now.AddDays(1));
+            var query = new CatalogQuery("en", "DE", "FR", "TRY") { SourceCurrency = "EUR" };
+            Offer Estimate(Quote quote, ReferenceRate? reference)
+            {
+                var snapshot = original with { Listings = [row with { Quote = quote, Reference = reference }] };
+                return new CatalogView(snapshot, query, clock.Now).Offers(quote.VariantId).Single();
+            }
+
+            var item = row.Quote with { Price = 0.05m, Shipping = 0.05m, Tax = 0m };
+            var offer = Estimate(item, rate);
+            That(offer is { Total: 0.10m, AlertEligible: false, Estimate: { Price: 0m, Total: 0.01m } });
+            That(Estimate(item with { Price = 0.15m }, rate).Estimate!.Price == 0.02m);
+            That(Estimate(item with { Price = 0.0500000000000000000000000001m }, rate).Estimate!.Price == 0.01m);
+            That(Estimate(item with { Price = 0.0499999999999999999999999999m }, rate).Estimate!.Price == 0);
+            That(Estimate(item with { Price = 15 }, rate with { Digits = 0 }).Estimate!.Price == 2);
+            That(Estimate(item with { Price = 1000000000m },
+                rate with { Digits = 4, Multiplier = 1000000m }).Estimate!.Price == 1000000000000000m);
+            foreach (var missing in new[] { item with { Tax = null }, item with { Shipping = null },
+                item with { DeliveryConfirmed = false } })
+                That(Estimate(missing, rate) is { Total: null, Estimate: { Price: 0m, Total: null } });
+
+            foreach (var invalid in new ReferenceRate?[] { null, rate with { FromCurrency = "USD" },
+                rate with { ToCurrency = "USD" }, rate with { PublishedAt = clock.Now.AddTicks(1) },
+                rate with { ValidUntil = clock.Now }, rate with { ExpiresAt = clock.Now },
+                rate with { Multiplier = 0 }, rate with { Multiplier = 1000000.1m },
+                rate with { Digits = -1 }, rate with { Digits = 5 } })
+                That(Estimate(item, invalid) is { Total: 0.10m, Estimate: { Price: null, Total: null, Rate: null } });
+            return Task.CompletedTask;
+        });
+        await Case("catalog_text_scope", () =>
+        {
+            var active = source.Read(clock.Now);
+            var variant = active.Variants[0];
+            var note = new CatalogText(variant.Id, "v1", "en", "description", "Open fit", "notes",
+                "https://notes.invalid/product", "license", new('a', 64), clock.Now.AddHours(-1), clock.Now.AddTicks(1));
+            var snapshot = active with { Editorial = [note, note with { Lang = "tr" },
+                note with { VariantId = active.Variants[1].Id }, note with { ExpiresAt = clock.Now }] };
+            CatalogQuery context = new("en", "DE", "FR", "EUR");
+            Product Read(Snapshot data, bool search = false) =>
+                new CatalogView(data, context, clock.Now, search).Product(variant, []);
+            That(Read(snapshot).Editorial is [var visible] && visible == note);
+            That(Read(snapshot, search: true).Editorial == null);
+            That(Read(snapshot with { Window = new([], false, clock.Now.AddMinutes(1), [], []) }).Editorial == null);
+            That(!JsonSerializer.SerializeToNode(Read(active))!.AsObject().ContainsKey("Editorial"));
+            return Task.CompletedTask;
+        });
         await using var app = DemoServer.Create(0, clock, source);
         await app.StartAsync();
         using var client = LoopbackClient.Create(new Uri(app.Urls.Single()));
@@ -75,6 +126,30 @@ public static class ApiChecks
                 { continue; }
                 throw new InvalidOperationException("Destination guard failed.");
             }
+        });
+        await Case("reference_query", async () =>
+        {
+            foreach (var path in new[] { Offers, History })
+            {
+                var data = await Request(path + Query);
+                That(JsonNode.DeepEquals(data, await Request(path + Query + "&sourceCurrency=eur")));
+                var foreign = Query.Replace("EUR", "TRY") + "&sourceCurrency=eur";
+                var results = (await Request(path + foreign)).AsArray();
+                That(data.AsArray().Count > 0 && results.Count == data.AsArray().Count);
+                for (int i = 0; i < results.Count; i++)
+                {
+                    var estimate = results[i]!["estimate"]!.AsObject();
+                    That(!data[i]!.AsObject().ContainsKey("estimate") &&
+                        JsonNode.DeepEquals(data[i]!["quote"], results[i]!["quote"]));
+                    That((string)estimate["currency"]! == "TRY" && estimate.Count == 4 &&
+                        estimate["price"] == null && estimate["total"] == null && estimate["rate"] == null);
+                    That(!(bool)results[i]!["alertEligible"]!);
+                }
+                await Request(path + Query + "&sourceCurrency=US1", 422);
+                await Request(path + Query + "&sourceCurrency=EUR&sourceCurrency=GBP", 400);
+            }
+            await Request(Detail + Query + "&sourceCurrency=USD", 400);
+            await Request("products" + Query + "&sourceCurrency=USD", 400);
         });
         await Case("destinations", async () =>
         {

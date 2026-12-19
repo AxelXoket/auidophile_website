@@ -1,6 +1,12 @@
 # Catalog API
 
-Pass the language, seller market, shipping destination, and currency separately as defined in the [OpenAPI contract](../../contracts/public-api.yaml). For example, use `lang=en&market=DE&shipTo=FR&currency=EUR`. The API validates the format of country and currency codes. It returns an empty list when no offers match. Currency conversion is unavailable.
+Pass the language, seller market, shipping destination, and currency separately as defined in the [OpenAPI contract](../../contracts/public-api.yaml). For example, use `lang=en&market=DE&shipTo=FR&currency=EUR`. The API validates the format of country and currency codes. It returns an empty list when no offers match.
+
+## Reference prices
+
+On offers and price history, add `sourceCurrency=EUR` to `lang=en&market=DE&shipTo=FR&currency=TRY` to see EUR quotes with an informational TRY estimate. Without a distinct source currency the response retains its original shape. An estimate never changes the seller's quote, total, delivery section or stock. Converted results cannot trigger price alerts or change catalog ordering.
+
+Use the [approved direct rate](../publication/README.md#reference-rates) available at the time of the request or, for price history, the original observation. The source must still permit display. The estimate includes its source, publication time, factor and validity window. Missing rates leave `estimate.price`, `estimate.total` and `estimate.rate` null. Missing charges or unconfirmed delivery leave the total unknown. The price and complete native total each round once to the configured target precision, with ties going to the even digit. These are reference amounts. Sellers and payment providers set the actual charge.
 
 - `GET /api/v1/products` and `GET /api/v1/filters` combine choices within a field and intersect choices across fields.
 - `GET /api/v1/search?q=HE1K+Stealth&lang=en&market=DE&shipTo=FR&currency=EUR` resolves a model abbreviation. When a query of at least five characters has no exact match, the API tries a single-letter correction. Digits are preserved. Search results hide prices for sources that have no search permission. Model names come from the verified catalog.
@@ -8,6 +14,12 @@ Pass the language, seller market, shipping destination, and currency separately 
 - `POST /api/v1/comparisons` accepts two to five distinct IDs in order, for example `{"ids":["s12-pro","he1000se"]}`. The API does not save the selection.
 
 Shared caching is disabled for all responses. Price history is not used to trigger alerts. The [HTTP checks](tests/ApiChecks.cs) start a real server on a temporary local port. See [Verification](../../README.md#verification).
+
+## Catalog text
+
+With [migration 031](../../database/031_catalog_text.sql), PostgreSQL search prefers matching names and model codes that pass the filters. If none qualify and the query contains no digits, all terms left after stemming and stop word removal must match a single approved description, keyword list or review excerpt in the requested language. For example, `GET /api/v1/search?q=bass+comfort&lang=en&market=DE&shipTo=FR&currency=EUR` can match an approved English description. Model searches keep decimal digits in their original script and require the complete number sequence. Search ignores operators and does not translate between languages. The in-memory demo only searches catalog identifiers and names.
+
+Detail and comparison responses may include `editorial` with up to three [reviewed entries](../publication/README.md#reviewed-catalog-text). Render each body as plain text with its source link and license. Never display an expired entry. Lists and search results omit the text. When a search cursor expires or the catalog changes, restart from the first page after HTTP 409.
 
 Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo.
 

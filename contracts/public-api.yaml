@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog
-  version: 1.5.0
+  version: 1.7.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -65,6 +65,7 @@ paths:
         - $ref: '#/components/parameters/market'
         - $ref: '#/components/parameters/shipTo'
         - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/sourceCurrency'
         - $ref: '#/components/parameters/id'
       responses:
         '200':
@@ -79,6 +80,7 @@ paths:
         - $ref: '#/components/parameters/market'
         - $ref: '#/components/parameters/shipTo'
         - $ref: '#/components/parameters/currency'
+        - $ref: '#/components/parameters/sourceCurrency'
         - $ref: '#/components/parameters/id'
       responses:
         '200':
@@ -88,6 +90,7 @@ paths:
   /search:
     get:
       operationId: searchProducts
+      description: Prefer catalog identifiers and spelling corrections. For queries without digits, try all significant words within one approved document in the requested language.
       parameters:
         - $ref: '#/components/parameters/lang'
         - $ref: '#/components/parameters/market'
@@ -175,6 +178,12 @@ components:
       in: query
       required: true
       schema: { type: string, pattern: '^[A-Za-z]{2}$' }
+    sourceCurrency:
+      name: sourceCurrency
+      in: query
+      required: false
+      description: Native seller currency. Defaults to currency. A different code requests an informational estimate.
+      schema: { type: string, pattern: '^[A-Za-z]{3}$' }
     currency:
       name: currency
       in: query
@@ -332,6 +341,7 @@ components:
             market: { type: string, pattern: '^[A-Z]{2}$' }
             shipTo: { type: string, pattern: '^[A-Z]{2}$' }
             currency: { type: string, pattern: '^[A-Z]{3}$' }
+            sourceCurrency: { type: string, pattern: '^[A-Z]{3}$' }
     Products:
       type: array
       items: { $ref: '#/components/schemas/Product' }
@@ -400,6 +410,28 @@ components:
                 minItems: 2
                 maxItems: 2
                 items: { $ref: '#/components/schemas/SourceProof' }
+    CatalogText:
+      type: object
+      additionalProperties: false
+      required: [variantId, revision, lang, kind, body, source, url, license, digest, reviewedAt, expiresAt]
+      properties:
+        variantId: { type: string }
+        revision: { type: string }
+        lang: { enum: [en, tr] }
+        kind: { enum: [description, keywords, review-excerpt] }
+        body: { type: string, minLength: 1, maxLength: 1400 }
+        source: { type: string }
+        url: { type: string, maxLength: 512, pattern: '^https://[a-z0-9.-]+/[a-zA-Z0-9_~./-]+$' }
+        license: { type: string }
+        digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        reviewedAt: { $ref: '#/components/schemas/RateInstant' }
+        expiresAt: { $ref: '#/components/schemas/RateInstant' }
+      if:
+        properties:
+          kind: { enum: [keywords, review-excerpt] }
+      then:
+        properties:
+          body: { maxLength: 256 }
     ReviewReference:
       type: object
       additionalProperties: false
@@ -429,6 +461,12 @@ components:
         fields:
           type: array
           items: { $ref: '#/components/schemas/PublishedField' }
+        editorial:
+          description: Approved plain text in the requested language, on detail and comparison only. Keep the citation and license visible.
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: { $ref: '#/components/schemas/CatalogText' }
         reviews:
           description: Reviewed document links on product detail and comparison only. Empty on browse.
           type: array
@@ -533,6 +571,7 @@ components:
           section: { type: string, enum: [local, import, other] }
           total: { $ref: '#/components/schemas/Amount' }
           alertEligible: { type: boolean }
+          estimate: { $ref: '#/components/schemas/PriceEstimate' }
           quote:
             type: object
             required: [variantId, destination, price, shipping, tax, stock, deliveryConfirmed, observedAt]
@@ -552,3 +591,38 @@ components:
               stock: { type: [integer, 'null'], minimum: 0 }
               deliveryConfirmed: { type: boolean }
               observedAt: { type: string, format: date-time }
+    PriceEstimate:
+      description: Informational conversion only. All three nullable values are null without an eligible reference.
+      type: object
+      required: [currency, price, total, rate]
+      properties:
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        price: { $ref: '#/components/schemas/Amount' }
+        total: { $ref: '#/components/schemas/Amount' }
+        rate:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/ReferenceRate' }
+      if: { properties: { rate: { type: 'null' } } }
+      then: { properties: { price: { type: 'null' }, total: { type: 'null' } } }
+      else: { properties: { price: { type: number } } }
+    ReferenceRate:
+      type: object
+      required: [source, grantVersion, url, digest, fromCurrency, toCurrency, digits, multiplier, publishedAt, validUntil, expiresAt]
+      properties:
+        source: { type: string }
+        grantVersion: { type: integer, minimum: 1 }
+        url: { type: string, format: uri, pattern: '^https://' }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        fromCurrency: { type: string, pattern: '^[A-Z]{3}$' }
+        toCurrency: { type: string, pattern: '^[A-Z]{3}$' }
+        digits: { type: integer, minimum: 0, maximum: 4 }
+        multiplier: { type: number, exclusiveMinimum: 0, maximum: 1000000 }
+        publishedAt: { $ref: '#/components/schemas/RateInstant' }
+        validUntil: { $ref: '#/components/schemas/RateInstant' }
+        expiresAt: { $ref: '#/components/schemas/RateInstant' }
+    RateInstant:
+      type: string
+      format: date-time
+      description: UTC or a numeric offset. Validate the calendar date and UTC range after parsing.
+      pattern: '^(?!0000)[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-9]))T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:[.][0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\s\S])'

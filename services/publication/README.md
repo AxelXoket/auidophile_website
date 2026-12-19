@@ -8,6 +8,41 @@ When rights change, the publisher removes records from older grant versions. Eve
 
 The [publication checks](tests/PublicationChecks.cs) cover sequence gaps, replays, invalid prices, accessories, conflicts, expiry, and revocation. See [Verification](../../README.md#verification).
 
+## Reviewed catalog text
+
+Apply [031](../../database/031_catalog_text.sql) after the earlier migrations. Only the rights role can publish approved plain text. Review the wording, source license, exact citation and hardware revision first. Keep personal details and private conversations out of the text. An excerpt reflects its source's view. It cannot certify a specification or change a price.
+
+1. Bind the exact variant with `rights.bind_hardware`. Register the source and a separate field grant for each of `description`, `keywords` and `review-excerpt`. Both grants must permit reading, storage, display and commercial use. Give search permission separately at both levels to index the words.
+2. Read the current ticket for the variant, language and field from `rights.text_revision`. Use null only for a slot that has never been written. Call `rights.publish_text` with the variant ID, hardware version, language, field, source, source version, field version, HTTPS citation, NFC text, lowercase SHA-256 of its UTF-8 bytes and the previous ticket. The citation host must match the field grant. The call returns the new ticket.
+3. Use `rights.remove_text` with the ID, language, field and exact ticket to withdraw the entry. A withdrawn slot retains its revision and preceding ticket without a copy of the text. Recheck the latest revision after a conflict. Do not retry an old approval against a fresh ticket.
+
+Changes to a source, field or hardware version withdraw affected entries. Natural expiry blocks new reads immediately. The expiry worker shares its 256-row cleanup budget across fields. See [search behavior](../public-api/README.md#catalog-text) and [approval tests](../../tests/postgres/CatalogTextTests.cs).
+
+## Reference rates
+
+[Migration 030](../../database/030_reference_rates.sql) accepts one approved source per ordered currency pair. After source review, the rights role calls `rights.allow_rates` with its exact grant revision, base currency, display currency, number of decimal places and attribution URL. Read, storage, display, history and commercial use must all be permitted.
+
+The projection role records the direct multiplier, publication instant, exclusive validity end and SHA-256 document digest with `projection.record_rate`. A factor means display units per base unit. An exact replay returns `duplicate`. A different fact at the same instant returns `conflict` and leaves the original unchanged. There is no network rate provider configured. Do not infer a reciprocal rate, fill a market closure or extend an expired publication.
+
+A grant revision removes the pair and its series. Natural expiry hides the rates immediately. The expiry worker deletes stored observations within its shared batch limit. Rate changes leave native price samples intact. See [API behavior](../public-api/README.md#reference-prices) and [database tests](../../tests/postgres/ExchangeTests.cs).
+
+## Rebuild a catalog
+
+[Migration 029](../../database/029_projection_rebuild.sql) keeps the latest normalized items for each published feed. An accepted revision replaces the previous input in the publication transaction. A rejected or queued revision cannot replace it. A withdrawal or a no-store response removes the input with the feed. Authorization excludes expired grants at read time. The existing feed cleanup removes expired rows. Earlier installations seed the input from still-authorized claims. The rebuild checks the ordered content key and the last quote digest and time before using that input.
+
+Run [RebuildCatalogAsync](PostgresPublisher.cs) with a dedicated publication connection in a fresh transaction. Supply the rights and publication versions from the same current catalog read. For a full rebuild pass the original curated snapshot and `liveOnly: false`. Use a null snapshot for a catalog that never had a curated publication. The stored fingerprint must match the original package. A combined API response includes live offers and cannot substitute for that package. If a curated source can no longer be used, pass a null package and `liveOnly: true` to repair feed claims and field heads while leaving all curated rows untouched. Use a newly authorized publication to replace withdrawn curated offers.
+
+The function stages separate temporary tables. It locks the checkpoint, checks both versions and the curated publication identity again, and rechecks the feed set, observation times and grants. Readers continue to use the previous committed state during the swap. Commit after success. A changed projection advances the public version once. An unchanged projection returns false. Use one call per transaction. Roll back on any failure.
+
+| SQL state | Next step |
+|---|---|
+| P1002 | Read a fresh checkpoint and check the package again. |
+| P1003 | Locate the exact original package and its fingerprint. |
+| P1004 | Check input, quote and field records against authorized source data. |
+| P1005 | Verify current rights. Do not retry with an expired grant. |
+
+[Rebuild tests](../../tests/postgres/RebuildTests.cs) cover rollback, concurrent publication, two simultaneous repairs, expiring grants, read isolation and delivery destinations. A projection rebuild does not replace a backup. It cannot recover missing historical samples, lost timestamps for removed offers, erased evidence or lost decisions. Restore those sources from a verified backup and replay withdrawals and erasures before serving the result.
+
 ## Evidence and revisions
 
 The [field migration](../../database/010_evidence.sql) keeps the reviewed hardware revision and source terms separate from the document supplied by the publisher. The rights role binds the exact variant with `rights.bind_hardware` and grants use of each property with `rights.set_field`. The existing source grant must also remain current. A display grant alone cannot authorize storage, indexing, summaries, embeddings or external transfer.

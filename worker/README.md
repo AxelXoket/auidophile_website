@@ -59,6 +59,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [025](../database/025_sessions.sql) | [Active sessions and sign-out](../services/accounts/README.md#active-sessions) |
 | [026](../database/026_page_grants.sql) | [Page and photo permissions](../services/public-api/README.md#database-reads) |
 | [027](../database/027_photo_import.sql) | [Original photo import](#original-photo-import) |
+| [028](../database/028_feed_health.sql) | [Feed timing](#feed-timing) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -223,6 +224,15 @@ WHERE NOT EXISTS (SELECT FROM projection.verified v WHERE v.id = c.id) GROUP BY 
 ```
 
 `invalid` means a format or scope error. `conflict` means different content at the same timestamp. `older` means the document timestamp regressed. `rejected` means a validation failure before publication. The worker does not persist invalid content or log document bodies or credentials. The scheduler retries after the source issue is corrected.
+
+## Feed Timing
+
+Run `SELECT * FROM projection.feed_health` with the publication connection. Each queued snapshot has an event ID, a correlation ID, the type `feed.snapshot`, a source, a revision, a schema version, a grant version and a queue timestamp. Migration 028 supplies the type and correlation ID for existing events. Apply it while the workers are stopped. Adding the default can rewrite the queue.
+
+- `pending` counts all queued events. `blocked` includes grant, revision and schema mismatches. Waits for row locks contribute to `oldest` and `overdue` even if an event is eligible. The overdue threshold is 15 seconds.
+- `queue_p95` measures time from queue insertion until the publisher holds the required locks. `receipt_p95` includes processing through removal of the event. Both exclude commit and delivery to an HTTP client. A separate end-to-end check must match the expected product and price in a response.
+- The database keeps 1,024 rotating slots with durations and an acceptance flag. A rollback can skip a slot. `published` and `rejected` count the occupied slots, including invalid timings. A committed rejection counts separately from the next attempt. An unchanged document, a rolled back transaction or a withdrawn grant adds no sample.
+- `samples` counts valid timings. Empty percentiles are null. Inspect `invalid_pending` and `invalid_samples` for clock anomalies. An event with a finite future time can still publish after validation, with its confirmation time capped at the start of processing. A nonfinite timestamp is rejected. Investigate overdue or blocked work even when completed samples are fast.
 
 ## Limits
 

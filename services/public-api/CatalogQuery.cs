@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json.Serialization;
 using Catalog.Contracts;
 using Microsoft.AspNetCore.Http;
 
@@ -5,14 +7,17 @@ namespace Catalog.PublicApi;
 
 public sealed record CatalogQuery(string Lang, string Market, string ShipTo, string Currency)
 {
-    public static CatalogQuery Parse(IQueryCollection query, bool browse, bool search)
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceCurrency { get; init; }
+
+    public static CatalogQuery Parse(IQueryCollection query, bool browse, bool search, bool prices = false)
     {
         foreach (var (key, values) in query)
         {
             bool filter = browse && key is "brand" or "form" or "driver" or "enclosure";
             if (!(key is "lang" or "market" or "shipTo" or "currency" ||
                 filter || browse && key is "sort" or "limit" or "after" or "maxTotal" or "maxWeight" or "inStock"
-                || search && key == "q"))
+                || search && key == "q" || prices && key == "sourceCurrency"))
                 throw new BadHttpRequestException("Unknown parameter.");
             if (!filter && values.Count != 1)
                 throw new BadHttpRequestException("Duplicate parameter.");
@@ -33,13 +38,19 @@ public sealed record CatalogQuery(string Lang, string Market, string ShipTo, str
         if (lang is not ("tr" or "en") || query["sort"].ToString() is not ("" or "name" or "price-asc") ||
             search && Normalize(query["q"].ToString()).Length == 0)
             throw Invalid();
-        return new(lang, Code("market", 2), Code("shipTo", 2), Code("currency", 3));
+        var display = Code("currency", 3);
+        var original = query.ContainsKey("sourceCurrency") ? Code("sourceCurrency", 3) : display;
+        return new(lang, Code("market", 2), Code("shipTo", 2), display)
+        {
+            SourceCurrency = original == display ? null : original
+        };
     }
 
     private static BadHttpRequestException Invalid() => new("Invalid parameter.", 422);
 
     public static string Normalize(string text) =>
-        new(text.Normalize().Replace('ı', 'i').Replace('İ', 'i').ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        string.Concat(text.Normalize().Replace('ı', 'i').Replace('İ', 'i').ToLowerInvariant()
+            .EnumerateRunes().Where(Rune.IsLetterOrDigit));
 
     public static string SearchTerm(string query) =>
         Normalize(query).Replace("he1k", "he1000", StringComparison.Ordinal);
@@ -51,9 +62,10 @@ public sealed record CatalogQuery(string Lang, string Market, string ShipTo, str
             values.Length == 0 || values.Contains(value, StringComparer.OrdinalIgnoreCase);
         var filtered = variants.Where(v => Matches(request.Brands, v.Brand) && Matches(request.Forms, v.Form));
         if (term.Length == 0) return filtered;
-        var digits = term.Where(char.IsDigit).ToArray();
+        var digits = term.EnumerateRunes().Where(Rune.IsDigit).ToArray();
         if (digits.Length != 0)
-            filtered = filtered.Where(v => v.Model.Where(char.IsDigit).SequenceEqual(digits) || Normalize(v.Id) == term);
+            filtered = filtered.Where(v => v.Model.EnumerateRunes().Where(Rune.IsDigit).SequenceEqual(digits)
+                || Normalize(v.Id) == term);
         var exact = filtered.Where(v => Normalize(v.Brand + v.Model).Contains(term, StringComparison.Ordinal)
             || Normalize(v.Id) == term || Normalize(v.Form) == term || (v.Form,term) is
             ("wireless-in-ear", "kablosuz" or "kablosuzkulakiçi" or "wireless") or

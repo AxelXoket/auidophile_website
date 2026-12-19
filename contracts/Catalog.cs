@@ -26,9 +26,20 @@ public sealed record Grant(long Version, Usage Allowed, DateTimeOffset ExpiresAt
         Version == version && now < ExpiresAt && usage != Usage.None && Allowed.HasFlag(usage);
 }
 
-public sealed record Listing(string Source, long GrantVersion, Quote Quote);
+public sealed record ReferenceRate(string Source, long GrantVersion, string Url, string Digest,
+    string FromCurrency, string ToCurrency, int Digits, decimal Multiplier,
+    DateTimeOffset PublishedAt, DateTimeOffset ValidUntil, DateTimeOffset ExpiresAt);
+
+public sealed record Listing(string Source, long GrantVersion, Quote Quote)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReferenceRate? Reference { get; init; }
+}
 public sealed record ReviewReference(string VariantId, string Revision, string Category, string Source,
     string Url, DateTimeOffset ObservedAt, DateTimeOffset ExpiresAt, string License);
+
+public sealed record CatalogText(string VariantId, string Revision, string Lang, string Kind, string Body,
+    string Source, string Url, string License, string Digest, DateTimeOffset ReviewedAt, DateTimeOffset ExpiresAt);
 
 public sealed record Snapshot(long PublicationVersion, long RightsVersion,
     ImmutableArray<Variant> Variants, ImmutableDictionary<string, Grant> Grants,
@@ -36,6 +47,7 @@ public sealed record Snapshot(long PublicationVersion, long RightsVersion,
 {
     public ImmutableArray<VerifiedField> Fields { get; init; } = [];
     public ImmutableArray<ReviewReference> Reviews { get; init; } = [];
+    public ImmutableArray<CatalogText> Editorial { get; init; } = [];
     public ImmutableArray<DeviceSupport> Compatibility { get; init; } = [];
     public CatalogWindow? Window { get; init; }
 }

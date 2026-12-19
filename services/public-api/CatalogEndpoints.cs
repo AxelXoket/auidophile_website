@@ -88,16 +88,18 @@ public static class CatalogEndpoints
         async Task<IResult> Handle(HttpRequest request, string route)
         {
             bool browse = route is "products" or "search" or "filters";
-            var context = CatalogQuery.Parse(request.Query, browse, route == "search");
+            var context = CatalogQuery.Parse(request.Query, browse, route == "search",
+                route is "products/{id}/offers" or "products/{id}/price-history");
             var page = browse ? BrowseRequest.Parse(context, request.Query, route == "filters") : null;
             string[]? ids = route == "comparisons" ? await ReadIds(request) : null;
             var selection = browse ? null : ids ?? [(string)request.RouteValues["id"]!];
             var photos = route is "products" or "search" or "products/{id}" or "comparisons" ? currentPhotos() : null;
             var query = new CatalogRead(selection,
                 route is "products/{id}/measurements" ? null :
-                    new Destination(context.Market, context.ShipTo, context.Currency),
+                    new Destination(context.Market, context.ShipTo, context.SourceCurrency ?? context.Currency),
                 route == "products/{id}/price-history",
-                route is "products/{id}" or "products/{id}/measurements" or "comparisons", page, photos);
+                route is "products/{id}" or "products/{id}/measurements" or "comparisons", page, photos,
+                context.SourceCurrency == null ? null : context.Currency);
             var snapshot = await read(query, request.HttpContext.RequestAborted);
             var now = clock.GetUtcNow();
             var view = new CatalogView(snapshot, context, now, route == "search", photos);

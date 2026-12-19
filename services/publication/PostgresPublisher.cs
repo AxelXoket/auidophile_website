@@ -60,17 +60,29 @@ public static class PostgresPublisher
         return (string)(await command.ExecuteScalarAsync(cancel))!;
     }
 
-    public static async Task<bool> PublishAsync(NpgsqlConnection connection, Snapshot snapshot,
-        CancellationToken cancel = default)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT projection.publish($1)";
-        var payload = new
+    private static string CuratedBatch(Snapshot snapshot) =>
+        JsonSerializer.Serialize(new
         {
             snapshot.PublicationVersion, snapshot.RightsVersion, snapshot.Variants,
             snapshot.Listings, snapshot.History
-        };
-        command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload));
+        });
+
+    public static async Task<bool> RebuildCatalogAsync(NpgsqlConnection connection,
+        long expectedRights, long expectedPublication, Snapshot? original, bool liveOnly, CancellationToken cancel)
+    {
+        await using var command = new NpgsqlCommand("SELECT projection.rebuild_catalog($1,$2,$3,$4)", connection);
+        command.Parameters.AddWithValue(expectedRights);
+        command.Parameters.AddWithValue(expectedPublication);
+        command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, original is null ? DBNull.Value : CuratedBatch(original));
+        command.Parameters.AddWithValue(liveOnly);
+        return (bool)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
+    public static async Task<bool> PublishAsync(NpgsqlConnection connection, Snapshot snapshot,
+        CancellationToken cancel = default)
+    {
+        await using var command = new NpgsqlCommand("SELECT projection.publish($1)", connection);
+        command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, CuratedBatch(snapshot));
         return (bool)(await command.ExecuteScalarAsync(cancel))!;
     }
 

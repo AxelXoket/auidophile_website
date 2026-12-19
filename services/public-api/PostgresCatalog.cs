@@ -7,21 +7,27 @@ using NpgsqlTypes;
 namespace Catalog.PublicApi;
 
 public sealed record CatalogRead(string[]? Ids, Destination? Target, bool History = false, bool Fields = false,
-    BrowseRequest? Browse = null, IReadOnlyDictionary<string, ProductPhoto>? Photos = null);
+    BrowseRequest? Browse = null, IReadOnlyDictionary<string, ProductPhoto>? Photos = null,
+    string? DisplayCurrency = null);
 
 public sealed class PostgresCatalog(NpgsqlDataSource source)
 {
     public async Task<Snapshot> ReadAsync(CatalogRead request, CancellationToken cancel)
     {
-        await using var cmd = source.CreateCommand(request.Browse != null
+        bool convert = request.DisplayCurrency != null;
+        await using var cmd = source.CreateCommand(convert
+            ? "SELECT read_model.priced_product($1,$2,$3,$4)::text" : request.Browse != null
             ? "SELECT read_model.browse($1,$2)::text" : request.Fields
             ? "SELECT read_model.detail($1,$2)::text" : "SELECT read_model.slice($1,$2,$3)::text");
-        if (request.Browse != null)
+        if (convert)
+            cmd.Parameters.AddWithValue(request.Ids!.Single());
+        else if (request.Browse != null)
             cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(request.Browse));
         else cmd.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Text, (object?)request.Ids ?? DBNull.Value);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb,
             request.Target == null ? DBNull.Value : JsonSerializer.Serialize(request.Target));
         if (!request.Fields && request.Browse == null) cmd.Parameters.AddWithValue(request.History);
+        if (convert) cmd.Parameters.AddWithValue(request.DisplayCurrency!);
         if (await cmd.ExecuteScalarAsync(cancel) is not string payload) throw new CatalogUnavailableException();
         var snapshot = JsonSerializer.Deserialize<Snapshot>(payload) ?? throw new CatalogUnavailableException();
         if (request.Photos is not { Count: > 0 } photos || snapshot.Window?.Missing == true)
