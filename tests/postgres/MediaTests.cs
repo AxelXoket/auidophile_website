@@ -332,12 +332,23 @@ public sealed partial class CatalogTests
         Assert.Equal(2, Volatile.Read(ref commands));
         Assert.Equal(503, (int)rejected.StatusCode);
         Assert.True(rejected.Headers.CacheControl!.NoStore);
+        ResponseTests.Headers(rejected);
+        Assert.False(rejected.Headers.Contains("Link"));
         Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType!.MediaType);
         var error = JsonNode.Parse(await rejected.Content.ReadAsStringAsync(Cancel))!.AsObject();
         Assert.Equal(503, (int)error["status"]!);
         Assert.All(error, pair => Assert.Contains(pair.Key, new[] { "type", "title", "status" }));
         using var retry = await Send();
         Assert.Equal(route == "comparison" || (route == "jpeg" && withdraw) ? 404 : 200, (int)retry.StatusCode);
+        ResponseTests.Headers(retry);
+        if (route == "jpeg" && withdraw)
+        {
+            Assert.False(retry.Headers.Contains("Link"));
+            Assert.Equal("application/problem+json", retry.Content.Headers.ContentType?.MediaType);
+            var problem = await retry.Content.ReadFromJsonAsync<JsonObject>(Cancel);
+            Assert.Equal(404, (int)problem!["status"]!);
+            Assert.All(problem, pair => Assert.Contains(pair.Key, new[] { "type", "title", "status" }));
+        }
         if (route == "detail")
         {
             var detail = JsonNode.Parse(await retry.Content.ReadAsStringAsync(Cancel))!["data"]!;

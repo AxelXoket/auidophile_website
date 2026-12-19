@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Catalog.Http;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -119,11 +120,9 @@ public static class AccountServer
     {
         var app = builder.Build();
         var origin = app.Services.GetRequiredService<Uri>();
+        app.UseApiResponses();
         app.Use(async (http, next) =>
         {
-            http.Response.Headers.CacheControl = "private, no-store";
-            http.Response.Headers["Referrer-Policy"] = "no-referrer";
-            http.Response.Headers.XContentTypeOptions = "nosniff";
             if (!http.Request.IsHttps || http.Request.Host != new HostString(origin.Authority) ||
                 http.Request.PathBase.HasValue)
             {

@@ -10,12 +10,29 @@ using static Catalog.Publication.PostgresPublisher;
 
 namespace Catalog.Tests;
 
-public sealed partial class CatalogTests(DatabaseFixture fixture) : IClassFixture<DatabaseFixture>
+public sealed partial class CatalogTests : IClassFixture<DatabaseFixture>
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
-    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
-    private static readonly Snapshot Seed = DemoServer.Seed(Now).Read(Now);
-    private static readonly Grant Original = Seed.Grants["demo"];
+    private readonly DatabaseFixture fixture;
+    private readonly DateTimeOffset Now;
+    private readonly Snapshot Seed;
+    private Grant Original => Seed.Grants["demo"];
+
+    public CatalogTests(DatabaseFixture fixture) : this(fixture, DateTimeOffset.UtcNow) { }
+
+    private CatalogTests(DatabaseFixture fixture, DateTimeOffset now)
+    {
+        this.fixture = fixture;
+        Now = now;
+        // Keep retries identical within a case without aging prices across the suite.
+        Seed = DemoServer.Seed(Now).Read(Now);
+    }
+
+    private static Variant SampleModel(string id)
+    {
+        var time = DateTimeOffset.UtcNow;
+        return DemoServer.Seed(time).Read(time).Variants.Single(v => v.Id == id);
+    }
 
     private async Task<string> Published()
     {

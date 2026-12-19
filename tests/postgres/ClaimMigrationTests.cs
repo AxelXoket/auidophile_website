@@ -150,15 +150,15 @@ public sealed partial class CatalogTests
             await Check(client, live, version, price);
         }
 
-        static FieldEvent Evidence(Variant item, string source, int version) =>
+        FieldEvent Evidence(Variant item, string source, int version) =>
             Claim(source, Weight with { Revision = $"v{version}", Number = item == Unit ? 25 : 300 + version }, version)
                 with { Variant = item, HardwareVersion = version,
                     Digest = new string(source[0], 62) + (item == Unit ? "0" : "1") + version };
 
-        static async Task Record(NpgsqlConnection connection, Variant item, string source, int version) =>
+        async Task Record(NpgsqlConnection connection, Variant item, string source, int version) =>
             Assert.Equal("recorded", await RecordFieldAsync(connection, Evidence(item, source, version), Cancel));
 
-        static async Task Check(HttpClient http, Variant item, int? version, decimal? price = null,
+        async Task Check(HttpClient http, Variant item, int? version, decimal? price = null,
             HttpStatusCode status = HttpStatusCode.OK)
         {
             using var response = await http.GetAsync($"products/{item.Id}?lang=en&market=DE&shipTo=FR&currency=EUR", Cancel);

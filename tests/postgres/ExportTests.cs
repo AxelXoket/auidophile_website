@@ -640,7 +640,7 @@ public sealed partial class CatalogTests
 
     private static void AssertExportAttachment(HttpResponseMessage response)
     {
-        Assert.True(response.Headers.CacheControl?.NoStore);
+        ResponseTests.Headers(response);
         var header=response.Content.Headers.ContentDisposition;
         Assert.Equal("attachment",header?.DispositionType);
         Assert.Equal("account.json",header?.FileName);

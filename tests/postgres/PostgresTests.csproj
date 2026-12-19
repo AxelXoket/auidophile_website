@@ -11,5 +11,6 @@
     <ProjectReference Include="../../worker/CatalogWorker.csproj" ReferenceOutputAssembly="false" />
     <Compile Include="../LoopbackClient.cs" Link="LoopbackClient.cs" />
     <Compile Include="../FeedFixture.cs" Link="FeedFixture.cs" />
+    <Compile Include="../../worker/Operations.cs" Link="Operations.cs" />
   </ItemGroup>
 </Project>

@@ -12,7 +12,7 @@ namespace Catalog.Tests;
 
 public sealed partial class CatalogTests
 {
-    private static readonly Variant Earbuds = Seed.Variants.Single(v => v.Id == "airpods-pro-3");
+    private static readonly Variant Earbuds = SampleModel("airpods-pro-3");
     private static readonly DeviceSetup Lab = new("android", "14.1", "test-phone", "A12", "DE",
         "test-app", "3.1", "le-audio", "anc-enabled");
     private const string DeviceFeature = "anc";

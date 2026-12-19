@@ -7,6 +7,9 @@ using Catalog.PublicApi;
 using Catalog.Publication;
 using Npgsql;
 
+if (args is ["stats" or "costs"])
+    return await Operations.Print(args[0], Environment.GetEnvironmentVariable("CATALOG_OBSERVER_DATABASE"));
+
 if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
 {
     using var preview = FeedClient.CreateTransport();
@@ -22,6 +25,48 @@ if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or
     Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, photos, collect, publish, expire, notify, verify, opinion, compatibility or serve.");
     return 2;
 }
+
+if (args[0] == "serve")
+{
+    var port = 5080;
+    if (Environment.GetEnvironmentVariable("CATALOG_PORT") is { } setting &&
+        (!int.TryParse(setting, out port) || port is < 0 or > 65535))
+    {
+        Console.Error.WriteLine("Invalid catalog port.");
+        return 2;
+    }
+    await using var reader = ReaderDatabase.Configure(connection);
+    if (reader == null)
+    {
+        Console.Error.WriteLine("Invalid catalog reader configuration.");
+        return 2;
+    }
+    if (!await ReaderDatabase.CanServe(reader))
+    {
+        Console.Error.WriteLine("Catalog reader unavailable.");
+        return 1;
+    }
+
+    var api = WebApplication.CreateSlimBuilder();
+    api.Configuration.Sources.Clear();
+    api.Logging.ClearProviders();
+    api.WebHost.ConfigureKestrel(k =>
+    {
+        k.AddServerHeader = false;
+        k.Limits.MaxRequestBodySize = 4096;
+        k.Listen(IPAddress.Loopback, port);
+    });
+    var files = Environment.GetEnvironmentVariable("CATALOG_PHOTOS") ?? Path.Combine(AppContext.BaseDirectory, "originals");
+    var originals = new PhotoLibrary(files);
+    api.Services.AddHostedService(_ => new PhotoRefresh(originals));
+    await using var server = api.Build();
+    server.MapCatalog(new PostgresCatalog(reader).ReadAsync, TimeProvider.System, () => originals.Current, synthetic: false);
+    await server.StartAsync();
+    Console.WriteLine(server.Urls.Single());
+    await server.WaitForShutdownAsync();
+    return 0;
+}
+
 var settings = new NpgsqlConnectionStringBuilder(connection);
 if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.VerifyFull)
 {
@@ -85,35 +130,6 @@ if (args[0] is "verify" or "opinion" or "compatibility")
     }
 }
 
-if (args[0] == "serve")
-{
-    var port = 5080;
-    if (Environment.GetEnvironmentVariable("CATALOG_PORT") is { } setting &&
-        (!int.TryParse(setting, out port) || port is < 0 or > 65535))
-    {
-        Console.Error.WriteLine("Invalid catalog port.");
-        return 2;
-    }
-    var api = WebApplication.CreateSlimBuilder();
-    api.Configuration.Sources.Clear();
-    api.Logging.ClearProviders();
-    api.WebHost.ConfigureKestrel(k =>
-    {
-        k.AddServerHeader = false;
-        k.Limits.MaxRequestBodySize = 4096;
-        k.Listen(IPAddress.Loopback, port);
-    });
-    var files = Environment.GetEnvironmentVariable("CATALOG_PHOTOS") ?? Path.Combine(AppContext.BaseDirectory, "originals");
-    var originals = new PhotoLibrary(files);
-    api.Services.AddHostedService(_ => new PhotoRefresh(originals));
-    await using var server = api.Build();
-    server.MapCatalog(new PostgresCatalog(data).ReadAsync, TimeProvider.System, () => originals.Current, synthetic: false);
-    await server.StartAsync();
-    Console.WriteLine(server.Urls.Single());
-    await server.WaitForShutdownAsync();
-    return 0;
-}
-
 using var transport = FeedClient.CreateTransport();
 var client = new FeedClient(transport, TimeProvider.System);
 var queue = new FeedQueue(data);
@@ -124,7 +140,7 @@ async Task<string> Notify(CancellationToken cancel)
     return (string)(await command.ExecuteScalarAsync(cancel))!;
 }
 
-Task<string> Next(CancellationToken cancel) => args[0] switch
+Task<string> Run(CancellationToken cancel) => args[0] switch
 {
     "notify" => Notify(cancel),
     "collect" => queue.CollectNext(client, cancel),
@@ -132,6 +148,8 @@ Task<string> Next(CancellationToken cancel) => args[0] switch
     "discover" => directories.Refresh(data, cancel),
     _ => PostgresPublisher.ApplyNextAsync(data, cancel)
 };
+
+Task<string> Next(CancellationToken cancel) => Operations.Measure(args[0], Run, cancel);
 
 if (args.Length == 2)
 {

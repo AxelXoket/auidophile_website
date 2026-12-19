@@ -94,9 +94,16 @@ internal static class AccessEndpoints
         MailAddress.TryCreate(mail, out var parsed) && parsed.Address == mail &&
         parsed.Host.Contains('.') && !mail.Contains("..") && !mail.Contains('"');
 
+    private static bool ValidPasswordLength(string password, int minimum)
+    {
+        // JSON string limits count Unicode code points, including supplementary characters.
+        int length = password.EnumerateRunes().Count();
+        return length >= minimum && length <= 256;
+    }
+
     private static bool ValidPassword(string password, string user, string mail) =>
-        password.Length <= 256 && password.EnumerateRunes().Count() >= 15 &&
-        !string.IsNullOrWhiteSpace(password) && password.Distinct().Skip(1).Any() &&
+        ValidPasswordLength(password, 15) &&
+        !string.IsNullOrWhiteSpace(password) && password.EnumerateRunes().Distinct().Skip(1).Any() &&
         !password.Equals(user, StringComparison.OrdinalIgnoreCase) &&
         !password.Equals(mail, StringComparison.OrdinalIgnoreCase) &&
         password.ToLowerInvariant() is not ("123456789012345" or "password123456789" or "qwertyuiop123456");
@@ -132,7 +139,7 @@ internal static class AccessEndpoints
         NpgsqlDataSource data, CancellationToken ct)
     {
         var id = input.Identifier?.Trim().ToLowerInvariant() ?? "";
-        if (id.Length is 0 or > 254 || input.Password is not { Length: > 0 and <= 256 } password)
+        if (id.Length is 0 or > 254 || input.Password is not { } password || !ValidPasswordLength(password, 1))
             return Results.Problem(statusCode: 422);
         if (await access.Check(http, "login", input.Captcha, id) is { } denied) return denied;
         string? hash = null;

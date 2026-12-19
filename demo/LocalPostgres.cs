@@ -49,7 +49,7 @@ public class LocalPostgres : IAsyncDisposable
             using var input = new StreamReader(assembly.GetManifestResourceStream(name)!);
             await Run(await input.ReadToEndAsync(cancel));
         }
-        foreach (var role in new[] { "reader", "projection", "rights", "account", "ingestion", "intelligence", "billing", "alerts", "checks", "membership" })
+        foreach (var role in new[] { "reader", "projection", "rights", "account", "ingestion", "intelligence", "billing", "alerts", "checks", "membership", "observer" })
             await Run($"CREATE ROLE test_{role} LOGIN PASSWORD '{Password("test_" + role)}' IN ROLE catalog_{role}");
     }
 

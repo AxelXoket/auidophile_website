@@ -13,7 +13,7 @@ public sealed partial class CatalogTests
 {
     private const Usage RateRights = Usage.Read | Usage.Store | Usage.Display | Usage.Commercial | Usage.History;
     private const string AllowPair = "SELECT rights.allow_rates('rates',1,'EUR','TRY',2,'https://rates.example/day')";
-    private static DateTimeOffset Boundary => DateTimeOffset.FromUnixTimeSeconds(Now.AddMinutes(-3).ToUnixTimeSeconds());
+    private DateTimeOffset Boundary => DateTimeOffset.FromUnixTimeSeconds(Now.AddMinutes(-3).ToUnixTimeSeconds());
 
     private async Task AllowRates(string db)
     {

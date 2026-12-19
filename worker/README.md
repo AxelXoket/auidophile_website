@@ -66,6 +66,8 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [032](../database/032_claims.sql) | [Publication decisions](../services/publication/README.md#publication-decisions) |
 | [033](../database/033_hardware_identity.sql) | [Hardware identity](../services/publication/README.md#hardware-identity) |
 | [034](../database/034_context_claims.sql) | [Opinions and notices](../services/publication/README.md#publication-decisions) |
+| [035](../database/035_reassessment.sql) | [Updated research evidence](../services/intelligence/README.md#history-and-refresh) |
+| [036](../database/036_operations.sql) | [Operation summaries](#operation-summaries) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -94,6 +96,12 @@ dotnet worker/bin/Debug/net10.0/CatalogWorker.dll serve
 `collect --once` and `publish --once` process at most one job. They return `idle` if no job is available. The continuous worker waits one second when idle and five seconds after a database error. Stop a worker with Ctrl+C. Pending jobs survive a restart when the database persists.
 
 `serve` listens on `127.0.0.1:5080` by default. Set `CATALOG_PORT=0` to select a free port. The first output line gives the listening address. Point `CATALOG_PHOTOS` to the directory containing [reviewed originals](../services/ingestion/README.md#product-photos). Feed images require separate review. The public catalog API does not handle account sessions.
+
+Before opening a listener, `serve` checks a single PostgreSQL target with an explicit database and login. Set `SSL Mode=VerifyFull` for every host except the literal addresses `127.0.0.1` and `::1`. This includes `localhost`.
+
+Give the login only direct, inherited membership in `catalog_reader` without delegation. Keep other application schemas private. The check requires access to all five public read functions and rejects administrative roles, schema creation and table or column write grants in application schemas. Reader connections default to read-only transactions. Invalid configuration exits with code 2. A failed database check exits with code 1. Neither prints a listening address.
+
+This startup check does not monitor subsequent permission changes or data freshness. Keep database permissions restricted and restart the reader after changing its login or role grants.
 
 ## In-App Notifications
 
@@ -239,6 +247,25 @@ Run `SELECT * FROM projection.feed_health` with the publication connection. Each
 - `queue_p95` measures time from queue insertion until the publisher holds the required locks. `receipt_p95` includes processing through removal of the event. Both exclude commit and delivery to an HTTP client. A separate end-to-end check must match the expected product and price in a response.
 - The database keeps 1,024 rotating slots with durations and an acceptance flag. A rollback can skip a slot. `published` and `rejected` count the occupied slots, including invalid timings. A committed rejection counts separately from the next attempt. An unchanged document, a rolled back transaction or a withdrawn grant adds no sample.
 - `samples` counts valid timings. Empty percentiles are null. Inspect `invalid_pending` and `invalid_samples` for clock anomalies. An event with a finite future time can still publish after validation, with its confirmation time capped at the start of processing. A nonfinite timestamp is rejected. Investigate overdue or blocked work even when completed samples are fast.
+
+## Operation Summaries
+
+Migration 036 creates a non-login role called `catalog_observer`. It can execute two fixed summary functions. Use a separate, unprivileged login with inherited membership in that role alone. Set `CATALOG_OBSERVER_DATABASE` with an explicit host, database and username. Use `SSL Mode=VerifyFull` outside loopback. Keep the connection string out of command history. The commands ignore `CATALOG_DATABASE`.
+
+| Command | One JSON document |
+| --- | --- |
+| `dotnet run --project worker --no-restore -- stats` | Queued jobs, running jobs including expired leases, expired chats awaiting cleanup, due watches for active members, authorized feed checks and [publication timing](#feed-timing). `feeds.pending` counts authorized feeds with an event under their current grant. `publication.pending` includes the entire backlog, even events that have lost permission. |
+| `dotnet run --project worker --no-restore -- costs` | Counts and whole millionths of a US dollar across all retained reservations, including charges after account removal |
+
+Expired chats are excluded from queued and running counts. Oldest age uses valid times only. A missing age or percentile is null. A feed with no check, an invalid check time, or a check at least two days old has a separate count. Failing feeds can overlap those counts.
+
+Run `costs` on demand. It scans the reservation ledger. `spentMicros` combines settled and partially settled charges. `reservedMicros` holds reserved ceilings. `observedMicros` sums reported amounts still awaiting reconciliation and is null when none are known. Check `unknownAmounts` for missing amounts. Do not add these figures together as a bill.
+
+Exit 0 prints one validated summary. Exit 2 indicates a configuration error. Exit 1 indicates an unavailable summary. An error produces no summary. See [command and access tests](../tests/postgres/OperationsTests.cs).
+
+The `Catalog.Worker` meter emits `catalog.worker.runs` and `catalog.worker.duration` in seconds for refresh, publication, discovery, expiry and notification attempts. The only labels are operation and outcome. `notified` means an inbox transition was recorded. `evaluated` means a check completed without a new notification. Process counters reset on restart. Attach a [metrics listener](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/metrics-instrumentation) to consume them. No remote exporter is configured.
+
+Duration buckets include 0.25, 0.30 and 0.35 seconds. Collectors may override [instrument advice](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.metrics.instrumentadvice-1.histogrambucketboundaries). Use raw request durations for acceptance percentiles. Worker time is separate from API latency.
 
 ## Limits
 

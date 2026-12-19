@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Catalog.Contracts;
+using Catalog.Http;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -11,9 +12,9 @@ public static class CatalogEndpoints
         Func<CatalogRead, CancellationToken, Task<Snapshot>> read, TimeProvider clock,
         Func<IReadOnlyDictionary<string, ProductPhoto>?> currentPhotos, bool synthetic = true)
     {
+        app.UseApiResponses();
         app.Use(async (http, next) =>
         {
-            http.Response.Headers.CacheControl = "private, no-store";
             try { await next(); }
             catch (BadHttpRequestException error) when (!http.Response.HasStarted)
             {
@@ -72,7 +73,6 @@ public static class CatalogEndpoints
                     http.Response.StatusCode = 404;
                     return;
                 }
-                http.Response.Headers.XContentTypeOptions = "nosniff";
                 http.Response.Headers.Link = $"<{photo.Info.License}>; rel=\"license\", <{photo.Info.Source}>; rel=\"describedby\"";
                 await Results.Bytes(bytes, "image/jpeg").ExecuteAsync(http);
             }

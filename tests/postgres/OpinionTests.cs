@@ -30,7 +30,7 @@ public sealed partial class CatalogTests
 
     private static string Document(char letter) => new(letter,64);
 
-    private static async Task<Guid?> Opinion(NpgsqlConnection publisher,string name,char digest,
+    private async Task<Guid?> Opinion(NpgsqlConnection publisher,string name,char digest,
         string stance="positive",string setting="office",int days=1,string? category=null,
         string? link=null,long revision=1,string topic="comfort")
     {

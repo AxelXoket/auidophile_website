@@ -126,7 +126,7 @@ public sealed partial class CatalogTests
         await Request(a,HttpMethod.Get,$"research/{id}",403);
     }
 
-    private static async Task ReviewedCurve(NpgsqlConnection rights, NpgsqlConnection writer,
+    private async Task ReviewedCurve(NpgsqlConnection rights, NpgsqlConnection writer,
         string source, Variant product, string calibration, decimal frequency=100)
     {
         var curve=Response with { Curve=Response.Curve! with { Calibration=calibration,

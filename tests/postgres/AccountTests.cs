@@ -37,6 +37,7 @@ public sealed partial class CatalogTests
     {
         using var response = await host.Login(client, subject);
         Assert.Equal(302, (int)response.StatusCode);
+        ResponseTests.Headers(response);
         Assert.Equal("/api/v1/me", response.Headers.Location?.OriginalString);
         var cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"),
             v => v.StartsWith("__Host-session=", StringComparison.Ordinal));

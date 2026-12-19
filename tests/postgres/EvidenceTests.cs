@@ -12,14 +12,14 @@ namespace Catalog.Tests;
 
 public sealed partial class CatalogTests
 {
-    private static readonly Variant Unit = Seed.Variants.Single(v => v.Id == "s12-pro");
+    private static readonly Variant Unit = SampleModel("s12-pro");
     private const Usage FieldAccess = Usage.Read | Usage.Store | Usage.Display | Usage.Commercial;
     private static readonly FieldValue Weight = new("v1", "weight", "g", 25);
     private static readonly FieldValue Response = new("v1", "frequency-response", "dB", Curve:
         new("sweep", "3", "coupler", "cal-1", "1", "sealed", "mean", "raw", null,
             [new(20, 0), new(100, -1.3m)]));
 
-    private static FieldEvent Claim(string name, FieldValue value, long sequence = 1) =>
+    private FieldEvent Claim(string name, FieldValue value, long sequence = 1) =>
         new(Unit, 1, value, name, 1, 1, sequence, $"https://{name}.invalid/product", new(name[0], 64), Now.AddMinutes(-1));
 
     private static async Task Permit(NpgsqlConnection rights, string name, string kind,

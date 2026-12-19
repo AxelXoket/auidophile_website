@@ -483,4 +483,23 @@ public sealed partial class CatalogTests
         await ChangeGrantAsync(rights,"shop",new(2,FeedRights,Now.AddDays(1)),Cancel);
         Assert.Empty(await Inbox(client));
     }
+
+    [Theory]
+    [InlineData(0,"notified")]
+    [InlineData(31,"evaluated")]
+    public async Task PriceAlertsUseTheObservationTimeOfEachSample(int minutes, string outcome)
+    {
+        var sample = new CatalogTests(fixture, Now.AddMinutes(-minutes));
+        var db = await sample.Priced();
+        await using var host = new AccountHost(fixture.Connection(db,"test_account"));
+        using var client = await host.Client();
+        var auth = await SignIn(host,client,"731");
+        await using var admin = await fixture.Connect(db);
+        await using var worker = await fixture.Connect(db,"test_alerts");
+        await Execute(admin, Premium);
+        await Watch(client,auth.Token,"alternative",null,alternative:"s12-pro");
+        Assert.Equal(outcome,await Evaluate(worker));
+        if (outcome == "notified") Assert.Single(await Inbox(client));
+        else Assert.Empty(await Inbox(client));
+    }
 }

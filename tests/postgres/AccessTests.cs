@@ -213,6 +213,119 @@ public sealed partial class CatalogTests
         Assert.Equal(0, provider.Captchas);
     }
 
+    [Theory]
+    [InlineData(14, "ascii", 422)]
+    [InlineData(15, "ascii", 202)]
+    [InlineData(256, "ascii", 202)]
+    [InlineData(257, "ascii", 422)]
+    [InlineData(14, "pair", 422)]
+    [InlineData(15, "pair", 202)]
+    [InlineData(64, "pair", 202)]
+    [InlineData(128, "pair", 202)]
+    [InlineData(129, "pair", 202)]
+    [InlineData(255, "pair", 202)]
+    [InlineData(256, "pair", 202)]
+    [InlineData(257, "pair", 422)]
+    [InlineData(15, "repeated", 422)]
+    [InlineData(15, "different", 422)]
+    [InlineData(15, "spaces", 202)]
+    public async Task PasswordLimitsCountUnicodeCharacters(int count, string sample, int status)
+    {
+        var db = await Published();
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(db, "test_account"), configure: provider.Configure);
+        using var client = await host.Client();
+        await RefreshToken(client);
+        const string note = "\U0001F3B5";
+        var password = sample switch
+        {
+            "ascii" => new string('a', count - 1) + "b",
+            "repeated" => string.Concat(Enumerable.Repeat(note, count)),
+            "spaces" => " " + new string('a', count - 2) + " ",
+            _ => string.Concat(Enumerable.Repeat(note, count - 1)) + "\U0001F3B6"
+        };
+        var confirmation = sample == "different" ? password[..^2] + note : password;
+        var body = new { username = "listener", email = "listener@example.invalid", password, confirmation };
+        using var signup = await Post(client, "/auth/register", body, status);
+        if (status == 422)
+        {
+            Assert.False(provider.Attempt.Task.IsCompleted);
+            await using var admin = await fixture.Connect(db);
+            Assert.Equal(0L, await Scalar(admin, "SELECT count(*) FROM accounts.registration"));
+            return;
+        }
+
+        using var verified = await Post(client, "/auth/verify-email", new { code = await provider.ReadCode() }, 204);
+        var other = sample switch
+        {
+            "spaces" => password.Trim(),
+            "pair" => password[..^2] + note,
+            _ => "b" + password[1..]
+        };
+        using var wrong = await Post(client, "/auth/login", new { identifier = body.username, password = other }, 401);
+        using var accepted = await Post(client, "/auth/login", new { identifier = body.email, password }, 204);
+        Assert.Empty(await accepted.Content.ReadAsByteArrayAsync(Cancel));
+    }
+
+    [Theory]
+    [InlineData(0, 422)]
+    [InlineData(1, 401)]
+    [InlineData(128, 401)]
+    [InlineData(129, 401)]
+    [InlineData(256, 401)]
+    [InlineData(257, 422)]
+    public async Task LoginLengthDoesNotApplyNewRegistrationRules(int count, int status)
+    {
+        var db = await Published();
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(db, "test_account"), configure: provider.Configure);
+        using var client = await host.Client();
+        await RefreshToken(client);
+        var password = string.Concat(Enumerable.Repeat("\U0001F3B5", count));
+        using var reply = await Post(client, "/auth/login", new { identifier = "listener", password }, status);
+        Assert.False(reply.Headers.Contains("Set-Cookie"));
+    }
+
+    [Fact]
+    public async Task ExistingPasswordRemainsValidWhenRegistrationValidationChanges()
+    {
+        var db = await Published();
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(db, "test_account"), configure: provider.Configure);
+        using var client = await host.Client();
+        await Signup(client, provider);
+        var password = string.Concat(Enumerable.Repeat("\U0001F3B5", 15));
+        var stored = new Microsoft.AspNetCore.Identity.PasswordHasher<object>().HashPassword(new object(), password);
+        await using var admin = await fixture.Connect(db);
+        await using var seed = new NpgsqlCommand("UPDATE accounts.member SET password_hash=$1 WHERE password_hash IS NOT NULL", admin);
+        seed.Parameters.AddWithValue(stored);
+        Assert.Equal(1, await seed.ExecuteNonQueryAsync(Cancel));
+        using var reply = await Post(client, "/auth/login", new { identifier = "listener", password }, 204);
+        Assert.Equal(stored, await Scalar(admin, "SELECT password_hash FROM accounts.member"));
+    }
+
+    [Theory]
+    [InlineData(16384, 202)]
+    [InlineData(16385, 413)]
+    public async Task RegistrationBodyHasAnIndependentByteLimit(int bytes, int status)
+    {
+        var db = await Published();
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(db, "test_account"), configure: provider.Configure);
+        using var client = await host.Client();
+        await RefreshToken(client);
+        var json = System.Text.Json.JsonSerializer.Serialize(RegistrationBody());
+        using var payload = new StringContent(json.PadRight(bytes), Encoding.UTF8, "application/json");
+        Assert.Equal(bytes, payload.Headers.ContentLength);
+        using var response = await client.PostAsync("/auth/register", payload, Cancel);
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"registration bytes={bytes} status={(int)response.StatusCode} media={response.Content.Headers.ContentType?.MediaType} no-store={response.Headers.CacheControl?.NoStore}");
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        if (status == 202) await provider.ReadCode();
+        else Assert.False(provider.Attempt.Task.IsCompleted);
+    }
+
     [Fact]
     public async Task LocalLoginAndRememberedSessionSurviveRestart()
     {
@@ -380,5 +493,143 @@ public sealed partial class CatalogTests
         Assert.Contains(result.Headers.GetValues("Set-Cookie"), value =>
             value.StartsWith("__Host-session=") && value.Contains("expires=", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(1, provider.Captchas);
+    }
+
+    [Theory]
+    [InlineData(false, 4, 200)]
+    [InlineData(false, 6, 409)]
+    [InlineData(false, 0, 409)]
+    [InlineData(true, 4, 200)]
+    [InlineData(true, 6, 409)]
+    [InlineData(true, 0, 409)]
+    public async Task EnrollmentAffectsOnlyEarlierSessionsForTheSameAccount(bool google, int minutes, int status)
+    {
+        var db = await Published();
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(db, "test_account"), configure: provider.Configure);
+        using var first = await host.Client();
+        using var second = await host.Client();
+        using var other = await host.Client();
+        if (!google) await Signup(first, provider);
+        foreach (var browser in new[] { first, second })
+        {
+            if (google) await SignIn(host, browser, "181");
+            else
+            {
+                await RefreshToken(browser);
+                using var login = await Post(browser, "/auth/login",
+                    new { identifier = "listener", password = Pass, remember = true }, 204);
+            }
+            await RefreshToken(browser);
+        }
+        Assert.Equal(2, (await SessionsPage(first))["items"]!.AsArray().Count);
+        await using var admin = await fixture.Connect(db);
+        // Keep the other account outside the synthetic age change. Zero represents a legacy session.
+        await using (var age = new NpgsqlCommand("""
+            UPDATE accounts.session SET issued_at=CASE WHEN $1>0 THEN clock_timestamp()-make_interval(mins=>$1) END
+            """, admin))
+        {
+            age.Parameters.AddWithValue(minutes);
+            Assert.Equal(2, await age.ExecuteNonQueryAsync(Cancel));
+        }
+        await SignIn(host, other, "182");
+        using var setup = await Post(first, "authenticator/setup", new { }, 200);
+        var details = await setup.Content.ReadFromJsonAsync<JsonNode>(Cancel);
+        var proof = new
+        {
+            enrollment = (string)details!["enrollment"]!,
+            code = Code((string)details["uri"]!, provider.Clock.Now)
+        };
+        using var rejected = await Post(second, "authenticator/confirm", proof, 401);
+        Assert.Equal(0L, await Scalar(admin, "SELECT count(factor) FROM accounts.member"));
+        await Request(second, HttpMethod.Get, "me", 200);
+        using var confirmed = await Post(first, "authenticator/confirm", proof, status);
+        bool enabled = status == 200;
+        await Request(first, HttpMethod.Get, "me", 200);
+        await Request(second, HttpMethod.Get, "me", enabled ? 401 : 200);
+        await Request(other, HttpMethod.Get, "me", 200);
+        Assert.Equal(enabled ? 1L : 0L, await Scalar(admin, "SELECT count(factor) FROM accounts.member"));
+        Assert.Equal(enabled ? 2L : 3L, await Scalar(admin, "SELECT count(*) FROM accounts.session"));
+    }
+
+    [Theory]
+    [InlineData(false, 3, 204)]
+    [InlineData(false, 4, 403)]
+    [InlineData(true, 5, 204)]
+    [InlineData(true, 6, 403)]
+    [InlineData(false, 20, 204)]
+    [InlineData(false, 21, 429)]
+    [InlineData(true, 60, 204)]
+    [InlineData(true, 61, 429)]
+    [InlineData(false, 21, 204, true)]
+    [InlineData(true, 61, 204, true)]
+    public async Task SignInUsesSeparateIdentifierAndNetworkLimits(bool network, int attempt, int status,
+        bool expired = false)
+    {
+        var db = await Published();
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(db, "test_account"), configure: provider.Configure);
+        using var first = await host.Client();
+        await Signup(first, provider);
+        // Three accepted visits leave distinct counts for the network, username and email.
+        foreach (var identifier in new[] { "listener", "listener@example.invalid", "listener" })
+        {
+            await RefreshToken(first);
+            using var login = await Post(first, "/auth/login", new { identifier, password = Pass }, 204);
+        }
+        await using var admin = await fixture.Connect(db);
+        await using (var counter = new NpgsqlCommand("""
+            UPDATE accounts.throttle SET hits=$1,
+                expires_at=clock_timestamp()+CASE WHEN $2 THEN interval '-1 minute' ELSE interval '10 minutes' END
+            WHERE hits=$3
+            """, admin))
+        {
+            counter.Parameters.AddWithValue(attempt - 1);
+            counter.Parameters.AddWithValue(expired);
+            counter.Parameters.AddWithValue(network ? 3 : 2);
+            Assert.Equal(1, await counter.ExecuteNonQueryAsync(Cancel));
+        }
+        using var next = await host.Client();
+        await RefreshToken(next);
+        var request = new { identifier = "Listener", password = Pass, captcha = attempt >= 20 && !expired ? "action" : null };
+        using var result = await Post(next, "/auth/login", request, status);
+        Assert.Equal(status == 204 && request.captcha != null ? 1 : 0, provider.Captchas);
+        await Request(first, HttpMethod.Get, "me", 200);
+        await Request(next, HttpMethod.Get, "me", status == 204 ? 200 : 401);
+        if (status != 204)
+        {
+            Assert.False(result.Headers.Contains("Set-Cookie"));
+            Assert.Equal("application/problem+json", result.Content.Headers.ContentType?.MediaType);
+            var problem = await result.Content.ReadFromJsonAsync<JsonNode>(Cancel);
+            Assert.Equal(status, (int)problem!["status"]!);
+            if (status == 403)
+            {
+                Assert.Equal("captcha_required", (string?)problem["code"]);
+                Assert.Equal("login", (string?)problem["action"]);
+                using var retry = await Post(next, "/auth/login", request with { captcha = "action" }, 204);
+                Assert.Equal(1, provider.Captchas);
+                await Request(next, HttpMethod.Get, "me", 200);
+            }
+        }
+        Assert.Equal(status == 429 ? 3L : 4L, await Scalar(admin, "SELECT count(*) FROM accounts.session"));
+    }
+
+    [Theory]
+    [InlineData("case")]
+    [InlineData("combining")]
+    public async Task SignInPreservesTheExactPasswordText(string change)
+    {
+        using var provider = new LocalAccess();
+        await using var host = new AccountHost(fixture.Connection(await Published(), "test_account"), configure: provider.Configure);
+        using var client = await host.Client();
+        await RefreshToken(client);
+        var password = Pass + "e\u0301";
+        var changed = change == "case" ? password.ToLowerInvariant() : password.Normalize();
+        Assert.NotEqual(password, changed);
+        var body = new { username = "listener", email = "listener@example.invalid", password, confirmation = password };
+        using var registration = await Post(client, "/auth/register", body, 202);
+        using var verified = await Post(client, "/auth/verify-email", new { code = await provider.ReadCode() }, 204);
+        using var different = await Post(client, "/auth/login", new { identifier = body.username, password = changed }, 401);
+        using var same = await Post(client, "/auth/login", new { identifier = body.username, password }, 204);
     }
 }

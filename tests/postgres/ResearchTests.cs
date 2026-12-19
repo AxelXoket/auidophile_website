@@ -107,7 +107,10 @@ public sealed partial class CatalogTests
         });
         var results = await Task.WhenAll(SubmitJob(client, auth.Token), SubmitJob(client, auth.Token, JobKey+"b"));
         Assert.Equal(new[] { 202, 429 }, results.Select(r => (int)r.StatusCode).Order());
-        Assert.NotNull(results.Single(r => (int)r.StatusCode == 429).Headers.RetryAfter);
+        var limited = results.Single(r => (int)r.StatusCode == 429);
+        ResponseTests.Headers(limited);
+        Assert.Equal(TimeSpan.FromSeconds(60),limited.Headers.RetryAfter?.Delta);
+        Assert.Equal("application/problem+json",limited.Content.Headers.ContentType?.MediaType);
         foreach (var r in results) r.Dispose();
         Assert.Equal(1L, await Scalar(admin, "SELECT count(*) FROM billing.reservation"));
     }
@@ -289,6 +292,8 @@ public sealed partial class CatalogTests
             Assert.True(response.Headers.CacheControl?.NoStore);
             if (expected != 200) return [];
             Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+            ResponseTests.Headers(response);
+            Assert.Equal("no", Assert.Single(response.Headers.GetValues("X-Accel-Buffering")));
             var frames = (await response.Content.ReadAsStringAsync(Cancel)).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
             return frames.Select(frame =>
             {

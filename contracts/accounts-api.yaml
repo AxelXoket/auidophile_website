@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog Accounts API
-  version: 1.14.0
+  version: 1.14.1
   description: HTTPS only. Account responses must not be cached. An active subscription is checked on every Premium request.
 servers:
   - url: /
@@ -39,11 +39,12 @@ paths:
                 username: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$' }
                 email: { type: string, format: email, maxLength: 254 }
                 password: { type: string, format: password, minLength: 15, maxLength: 256 }
-                confirmation: { type: string, format: password }
+                confirmation: { type: string, format: password, minLength: 15, maxLength: 256, description: Must match the password exactly. }
                 captcha: { type: string, maxLength: 2048 }
       responses:
         '202': { description: Generic receipt. A delivered code is bound to this browser for ten minutes. }
         '403': { $ref: '#/components/responses/Challenge' }
+        '413': { description: The request body exceeds 16384 bytes. }
         '422': { description: Invalid registration fields. }
         '429': { $ref: '#/components/responses/Limited' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -79,7 +80,7 @@ paths:
               required: [identifier, password]
               properties:
                 identifier: { type: string, description: Username or email address. }
-                password: { type: string, format: password }
+                password: { type: string, format: password, minLength: 1, maxLength: 256 }
                 remember: { type: boolean, default: false, description: Persist the session for 30 days. }
                 captcha: { type: string, maxLength: 2048 }
       responses:

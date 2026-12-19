@@ -27,14 +27,19 @@ internal sealed class AccountHost : IAsyncDisposable
     private readonly GoogleTransport google = new();
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public AccountHost(string connection, int pool = 1, Action<IServiceCollection>? configure = null,
-        bool googleEnabled = true)
+    internal static X509Certificate2 Certificate()
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
         // Windows TLS needs a key handle that survives certificate handoff to Kestrel.
-        certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), null);
+        return X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), null);
+    }
+
+    public AccountHost(string connection, int pool = 1, Action<IServiceCollection>? configure = null,
+        bool googleEnabled = true)
+    {
+        certificate = Certificate();
 
         var database = new NpgsqlConnectionStringBuilder(connection)
         {

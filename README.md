@@ -29,6 +29,8 @@ The [catalog worker](worker/README.md) runs separate discovery, collection, publ
 
 ## Privacy and Security
 
+Both APIs send `Cache-Control: private, no-store`, disable MIME sniffing and omit the referrer. Their content security policy blocks embedded pages, resource loading, base URL changes and form submissions. Unexpected errors return a generic 500 problem before the first byte. An interrupted stream closes without a second response body. The separate web client needs its own policy.
+
 The public API serves catalog data and does not handle account sessions. The account service uses HTTPS and does not store Google email addresses, profile photos, or access tokens. Local registration sends a verification code through a configured mail provider. Risky requests require a verified challenge. The local demo listens on loopback and uses test data. See the [account service instructions](services/accounts/README.md) for deployment requirements.
 
 ## Quick Start
@@ -91,7 +93,9 @@ dotnet tests/postgres/bin/Debug/net10.0/PostgresTests.dll -noColor -reporter ver
 
 ## Known Limitations
 
-List, filter, and search requests still load all eligible variants. See [catalog reads](services/public-api/README.md#database-reads). There is no browser interface. A live directory entry does not establish store availability, a price, or permission to display a product photo.
+PostgreSQL selects [catalog pages and filter options](services/public-api/README.md#database-reads). Broad searches can still scan many candidates. See [operation summaries](worker/README.md#operation-summaries) for queue and source health.
+
+There is no browser interface. A live directory entry does not establish store availability, a price, or permission to display a product photo.
 
 The demo contains no live feed configuration. Its prices, stock, and dates are synthetic. Do not use them to make purchase decisions. The demo has no login, persistent account, or payment flow. The temporary database uses local connections without TLS. Keep the demo off the public internet.
 
