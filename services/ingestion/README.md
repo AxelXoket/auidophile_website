@@ -12,7 +12,11 @@ The [feed checks](tests/FeedChecks.cs) cover sequence, timestamps, and repeatabi
 
 ## Product Photos
 
-The [approval record](approved-photos.json) ties the exact product variant to the file digest, pixel dimensions, license, and source URLs. Before adding a photo, verify the product, the original capture, any personal information in the image, and the terms for commercial use. Reject accessories, nearby models, illustrations, and upscaled images. The long edge must be at least 1920 pixels and the short edge at least 1080 pixels. Portrait and square images must meet both limits.
+The [approval record](approved-photos.json) ties the exact product variant to the file digest, pixel dimensions, license, and source URLs. Before adding a photo, verify the product, the original capture, any personal information in the image, and the terms for commercial use. Reject accessories, nearby models, illustrations and files already enlarged by a supplier. Record separate approvals for distinct originals of the same exact variant. Confirm the model, color, visible fittings, source, photographer, license and applicable permissions for each file.
+
+Prefer an available, permitted native Full HD original. Its long edge measures at least 1920 pixels and its short edge at least 1080, including portraits. Within each resolution group, rank by reviewed `Quality` (higher is better, default zero), pixel area and ascending SHA-256. Grade focus, unobstructed detail and faithful color. A larger presentation never improves its source's rank.
+
+Only allow edits when the terms explicitly permit them. Record `EditAllowed: true` and grant the separate edit permission on the original. Prepare an optional [local presentation](../../worker/README.md#original-photo-import). Review the original and candidate side by side at full size. Reject changes to geometry, branding, color or hardware, invented detail, artifacts, incorrect orientation and any missing attribution. For an accepted result, add a `Presentation` object with `OriginalSha256`, `Sha256` and `Recipe` from the review output. Keep both files and the original's credit, dimensions, license and source. Check the license obligations for the modified work. Never approve a derivative as an original.
 
 Run these PowerShell commands from the repository root on first setup. Original JPEG files stay local and outside Git. Existing files are verified without overwriting them.
 
@@ -28,9 +32,9 @@ foreach ($entry in (Get-Content services/ingestion/approved-photos.json -Raw -En
 }
 ```
 
-Use the [photo checker](verify_photos.py) with Python and Pillow before approving a new photo. It decodes the full JPEG and checks dimensions, GPS metadata, and the SHA-256 digest. Keep originals in a trusted, read-only directory. Restrict changes to its parent directories as well. A digest verifies only the file contents.
+Use the [photo checker](verify_photos.py) with Python and Pillow before approving a new photo. Run `services/ingestion/verify_photos.py` with the project interpreter. Use `--directory` to check a separate review directory containing both files. It fully decodes approved JPEGs and checks dimensions, orientation, GPS metadata and SHA-256. Only upright sources without GPS tags are eligible. Keep originals in a trusted, read-only directory. Restrict changes to its parent directories as well. A digest verifies only the file contents.
 
-Startup verifies each original by streaming up to 16 MiB and retains its metadata. A missing file, a changed length or a changed modification time hides the photo. The API returns `photo: null` and never substitutes another model's photo. Each download checks the original again. A replacement with the same length and time can remain listed until the first failed digest check.
+Startup checks the JPEG frame and digest of each file up to 16 MiB and retains its metadata. A missing file, a changed length or a changed modification time hides the photo. The reader selects the next eligible source for that exact variant or returns `photo: null`. Each download checks the original again. A replacement with the same length and time can remain listed until the first failed digest check.
 
 The [catalog reader](../../worker/README.md#original-photo-import) scans approved paths every ten seconds. A single scan runs at a time. Files that still match the recorded metadata keep their last verification unless a download detected a mismatch. The `Catalog.Ingestion.Photos` meter counts verification attempts in `catalog.photo.verifications`. A completed scan replaces the index for new requests. A missing or invalid original can return after a successful scan. The demo uses a fixed index and needs a restart.
 

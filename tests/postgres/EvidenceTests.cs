@@ -180,7 +180,24 @@ public sealed partial class CatalogTests
         var db = await WithEvidence();
         await using var admin = await fixture.Connect(db);
         await using var rights = await fixture.Connect(db, "test_rights");
-        var uses = Enum.GetValues<Usage>().Where(v => v != Usage.None).ToArray();
+        var checkpoint = await Scalar(admin, "SELECT rights FROM projection.checkpoint");
+        async Task Unchanged()
+        {
+            Assert.Equal(checkpoint, await Scalar(admin, "SELECT rights FROM projection.checkpoint"));
+            Assert.Equal(true, await Scalar(admin, $"""
+                SELECT source_version=1 AND version=1 AND allowed={(int)FieldAccess}
+                FROM rights.active_field WHERE source='a' AND field='weight'
+                """));
+        }
+
+        // Only photo originals can grant editing. A field cannot inherit or request it.
+        await Denied("23514", () => ChangeGrantAsync(rights, "a",
+            new(2, FieldAccess | Usage.EditMedia, Now.AddDays(1)), Cancel));
+        await Unchanged();
+        await Denied("23514", () => Permit(rights, "a", Weight.Kind, 2, FieldAccess | Usage.EditMedia));
+        await Unchanged();
+
+        var uses = Enum.GetValues<Usage>().Where(v => v is not (Usage.None or Usage.EditMedia)).ToArray();
         var all = uses.Aggregate(Usage.None, (mask, use) => mask | use);
         long rev = 1;
         foreach (var denied in uses)

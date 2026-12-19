@@ -359,6 +359,99 @@ public sealed partial class CatalogTests
     }
 
     [Fact]
+    public async Task PhotoAlternativesFollowTheOriginalsCurrentRights()
+    {
+        var db = await Published();
+        var real = DemoServer.LoadPhotos()["airpods-pro-3"];
+        var low = FixturePhoto(real.Variant);
+        var origin = new PhotoOrigin(low.Sha256, 960, 540);
+        low = low with { Info = low.Info with { Width = 960, Height = 540, Original = origin } };
+        var edit = low with { Sha256 = new string('e', 64), Info = low.Info with {
+            Width = 1920, Height = 1080, Processing = Catalog.Ingestion.PhotoPreview.Recipe } };
+        var high = real with { Alternatives = [low with { Presentation = edit }] };
+        var photos = new Dictionary<string, ProductPhoto> { [real.Variant.Id] = high };
+        await using var rights = await fixture.Connect(db, "test_rights");
+        await using var importer = await fixture.Connect(db, "test_ingestion");
+        await using var reader = await fixture.Connect(db, "test_reader");
+        var check = $"SELECT ingestion.hold_photo_use('{low.GrantKey}',1,2048)";
+        await Denied("42501", () => Execute(reader, check));
+        await Denied("23514", () => Execute(rights,
+            "SELECT rights.change_grant('seller',1,2048,now()+interval '1 hour')"));
+        Assert.Equal(false, await Scalar(importer, check));
+        var grant = new Grant(1, ProductPhoto.Required | Usage.EditMedia, Now.AddHours(1));
+        await ChangeGrantAsync(rights, low.GrantKey, grant, Cancel);
+        Assert.Equal(true, await Scalar(importer, check));
+        await using (var data = NpgsqlDataSource.Create(fixture.Connection(db, "test_ingestion")))
+        {
+            await using var detail = new Catalog.Ingestion.PhotoImport.GrantLock(data, editing: true);
+            await using var lookup = new Catalog.Ingestion.PhotoImport.GrantLock(data, editing: true, search: true);
+            Assert.True(await detail.Hold(low.GrantKey, 1, Cancel));
+            Assert.False(await lookup.Hold(low.GrantKey, 1, Cancel));
+        }
+        Assert.Equal(false, await Scalar(importer, $"SELECT ingestion.hold_photo_use('{low.GrantKey}',2,2048)"));
+
+        using var listener = ListenForCommands();
+        int commands = 0;
+        await using var source = TraceReader(db, () => Interlocked.Increment(ref commands));
+        var catalog = new PostgresCatalog(source);
+        async Task<string?> Selected()
+        {
+            Interlocked.Exchange(ref commands, 0);
+            var page = await catalog.ReadAsync(new([real.Variant.Id], null, Photos: photos), Cancel);
+            Assert.Equal(2, Volatile.Read(ref commands));
+            return photos[real.Variant.Id].Select(page, real.Variant, Now, false)?.Sha256;
+        }
+
+        Assert.Equal(edit.Sha256, await Selected());
+        await ChangeGrantAsync(rights, real.GrantKey, grant with { Allowed = ProductPhoto.Required }, Cancel);
+        Assert.Equal(real.Sha256, await Selected());
+        Assert.Equal(false, await Scalar(importer, $"SELECT ingestion.hold_photo_use('{real.GrantKey}',1,2048)"));
+        await ChangeGrantAsync(rights, real.GrantKey, grant with { Version = 2, Allowed = Usage.None }, Cancel);
+        Assert.Equal(edit.Sha256, await Selected());
+        await ChangeGrantAsync(rights, low.GrantKey, grant with { Version = 2, Allowed = ProductPhoto.Required }, Cancel);
+        Assert.Null(await Selected());
+        Assert.Equal(false, await Scalar(importer, check));
+        photos[real.Variant.Id] = high with { Alternatives = [low with { GrantVersion = 2 }] };
+        Assert.Equal(low.Sha256, await Selected());
+    }
+
+    [Fact]
+    public async Task InfinitePhotoRightsCannotExposeAJpeg()
+    {
+        var db = await Published();
+        var photos = DemoServer.LoadPhotos();
+        var photo = photos["airpods-pro-3"];
+        await using var rights = await fixture.Connect(db, "test_rights");
+        var mask = (int)(ProductPhoto.Required | Usage.EditMedia);
+        await using var importer = await fixture.Connect(db, "test_ingestion");
+        await using var source = NpgsqlDataSource.Create(fixture.Connection(db, "test_reader"));
+        await using var app = DemoServer.Create(0, TimeProvider.System, database: source, photos: photos);
+        await app.StartAsync(Cancel);
+        using var client = LoopbackClient.Create(new Uri(app.Urls.Single()));
+        var address = $"products/{photo.Variant.Id}" + DestinationQuery;
+        await using var admin = await fixture.Connect(db);
+        await Execute(rights, $"SELECT rights.change_grant('{photo.GrantKey}',1,{mask | (int)Usage.Search},'infinity')");
+        foreach (var expiry in new[] { "infinity", "10000-01-01 00:00:00+00", "9999-12-31 22:00:00+00" })
+        {
+            // Keep the exact grant version so a stale index cannot explain a denial.
+            await Execute(admin, $"UPDATE rights.source SET expires_at='{expiry}' WHERE source='{photo.GrantKey}'");
+            var valid = expiry.StartsWith("9999", StringComparison.Ordinal);
+            Assert.Equal(valid, await Scalar(importer, $"SELECT ingestion.hold_photo('{photo.GrantKey}',1)"));
+            foreach (var extra in new[] { Usage.None, Usage.EditMedia, Usage.Search, Usage.Search | Usage.EditMedia })
+                Assert.Equal(valid, await Scalar(importer,
+                    $"SELECT ingestion.hold_photo_use('{photo.GrantKey}',1,{(int)extra})"));
+            var item = JsonNode.Parse(await client.GetStringAsync(address, Cancel))!["data"]!;
+            Assert.Equal(photo.Variant.Id, (string?)item["variant"]!["id"]);
+            Assert.Equal(valid, item["photo"] != null);
+            using var response = await client.GetAsync(photo.Info.Url, Cancel);
+            Assert.Equal(valid ? 200 : 404, (int)response.StatusCode);
+            Assert.Equal(valid, response.Headers.Contains("Link"));
+            Assert.Equal(valid ? "image/jpeg" : "application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        }
+        await app.StopAsync(Cancel);
+    }
+
+    [Fact]
     public async Task SearchRequiresSeparatePhotoPermission()
     {
         var db = await Published();

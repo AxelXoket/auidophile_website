@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="Npgsql" />
+    <InternalsVisibleTo Include="Checks" />
+    <InternalsVisibleTo Include="PostgresTests" />
     <EmbeddedResource Include="approved-photos.json" />
     <ProjectReference Include="../../contracts/Catalog.Contracts.csproj" />
   </ItemGroup>

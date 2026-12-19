@@ -49,8 +49,10 @@ public static class CatalogEndpoints
             try
             {
                 var photos = currentPhotos();
-                var photo = photos?.GetValueOrDefault(id);
-                if (photo is null || photo.Sha256 != hash)
+                var choices = photos?.GetValueOrDefault(id);
+                var photo = choices?.Originals().Select(p => p.Sha256 == hash ? p : p.Presentation)
+                    .FirstOrDefault(p => p?.Sha256 == hash);
+                if (photo is null)
                 {
                     http.Response.StatusCode = 404;
                     return;
@@ -59,8 +61,10 @@ public static class CatalogEndpoints
                 async Task<bool> Allowed()
                 {
                     var snapshot = await read(query, http.RequestAborted);
+                    var now = clock.GetUtcNow();
                     return snapshot.Variants.Contains(photo.Variant) &&
-                        photo.Visible(snapshot, photo.Variant, clock.GetUtcNow(), search: false);
+                        (ReferenceEquals(photo, choices!.Select(snapshot, photo.Variant, now, false)) ||
+                         ReferenceEquals(photo, choices.Select(snapshot, photo.Variant, now, true)));
                 }
 
                 if (!await Allowed())
@@ -69,7 +73,8 @@ public static class CatalogEndpoints
                     return;
                 }
                 var bytes = await photo.ReadAsync(http.RequestAborted);
-                if (bytes.IsEmpty || !await Allowed())
+                if (bytes.IsEmpty || !await Allowed() ||
+                    photo.Info.Processing != null && !ReferenceEquals(choices, currentPhotos()?.GetValueOrDefault(id)))
                 {
                     http.Response.StatusCode = 404;
                     return;

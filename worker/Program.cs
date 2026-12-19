@@ -19,10 +19,10 @@ if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
 }
 
 if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify" or "verify" or "opinion" or "compatibility"] or
-    ["collect" or "publish" or "discover" or "expire" or "notify", "--once"] or ["photos", _]) ||
+    ["collect" or "publish" or "discover" or "expire" or "notify", "--once"] or ["photos" or "enhance", _] or ["enhance", _, "--search"]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, photos, collect, publish, expire, notify, verify, opinion, compatibility or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, photos, enhance, collect, publish, expire, notify, verify, opinion, compatibility or serve.");
     return 2;
 }
 
@@ -75,6 +75,23 @@ if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.V
 }
 
 await using var data = Operations.WorkerSource(settings);
+if (args is ["enhance", var target, ..])
+{
+    if (Environment.GetEnvironmentVariable("CATALOG_PHOTOS") is not { Length: > 0 } root ||
+        Environment.GetEnvironmentVariable("CATALOG_FFMPEG") is not { Length: > 0 } encoder) return 2;
+    try
+    {
+        var outcome = await PhotoPreview.Prepare(target, root, encoder, data, CancellationToken.None, args.Length == 3);
+        Console.WriteLine(outcome);
+        return outcome == "original" || outcome.StartsWith("review ", StringComparison.Ordinal) ? 0 : 1;
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+        OperationCanceledException or System.ComponentModel.Win32Exception or NpgsqlException)
+    {
+        Console.Error.WriteLine("Could not prepare the photo.");
+        return 1;
+    }
+}
 if (args is ["photos", var variant])
 {
     if (Environment.GetEnvironmentVariable("CATALOG_PHOTOS") is not { Length: > 0 } directory ||

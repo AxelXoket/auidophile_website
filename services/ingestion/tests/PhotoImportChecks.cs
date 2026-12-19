@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using System.Text.Json;
 using Catalog.Ingestion;
 using static Check;
 
@@ -46,10 +45,8 @@ public static class PhotoImportChecks
     {
         var photo = DemoServer.LoadPhotos()["airpods-pro-3"];
         var original = (await photo.ReadAsync(default)).ToArray();
-        using var source = typeof(PhotoLibrary).Assembly.GetManifestResourceStream("Ingestion.approved-photos.json")!;
-        using var entries = JsonDocument.Parse(source);
-        var uri = entries.RootElement.EnumerateArray().Single(entry =>
-            entry.GetProperty("Variant").GetProperty("Id").GetString() == photo.Variant.Id).GetProperty("Original").GetString();
+        var approved = PhotoLibrary.Approvals().Single(e => e.Variant == photo.Variant && e.Sha256 == photo.Sha256);
+        var uri = approved.Original;
         foreach (var (test, expected, requests, checks) in new (string, string, int, int)[] {
             ("store", "stored", 1, 4), ("unknown", "invalid", 0, 0), ("contact", "invalid", 0, 0),
             ("wrong_site", "invalid", 0, 0), ("prior", "unchanged", 0, 2), ("broken", "conflict", 0, 2),
@@ -131,7 +128,13 @@ public static class PhotoImportChecks
                 };
                 var id = test == "unknown" ? "unknown" : photo.Variant.Id;
                 string result;
-                try { result = await new PhotoImport(client, Open).Fetch(id, folder.FullName, site, stop.Token); }
+                try
+                {
+                    var importer = new PhotoImport(client, Open);
+                    result = test == "store"
+                        ? await importer.Fetch(id, folder.FullName, site, stop.Token)
+                        : await importer.Fetch(id, folder.FullName, site, stop.Token, [approved]);
+                }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { result = "cancelled"; }
                 if (result != expected) throw new InvalidOperationException($"Expected {expected}, received {result}.");
                 if (test is "body_cancel" or "ignores_cancel") That(stream!.Writes == 1);

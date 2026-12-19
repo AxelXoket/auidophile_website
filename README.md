@@ -11,7 +11,7 @@ The Audiophile Catalog verifies headphone listings against manufacturer and inde
 - [Preview two live directories](worker/README.md#directory-discovery) or refresh a private review list. Directory matches alone cannot publish products or prices.
 - Sign in with Google or verify an email address and sign in with a username or email and password. Add an authenticator app and generate one-time recovery codes.
 - Read offers by seller market, shipping destination, and currency. Offers disappear from current results when they expire.
-- Show reviewed original photos with their source and license. See [Product Photos](services/ingestion/README.md#product-photos).
+- Prefer native Full HD photos, credit each source and label any approved enhancement. See [Product Photos](services/ingestion/README.md#product-photos).
 - Save a personal collection with a free or Premium account. Premium members can submit chat and research jobs when processing is enabled. The [local worker](services/intelligence/README.md) uses catalog data only.
 - Check a budget against delivered prices and see [verified specifications](services/intelligence/README.md#catalog-evidence) with source dates. A matching wireless product already in the collection is identified at read time.
 - Set [Premium watches](services/accounts/README.md#watches-and-notifications) for delivered prices, restocks, cheaper alternatives and reviewed updates.

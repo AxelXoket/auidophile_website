@@ -7,6 +7,9 @@ await PublicationChecks.Run();
 await ApiChecks.Run();
 await EvidenceChecks.Run();
 await PhotoChecks.Run(args.Contains("--photos"));
+await PhotoChoiceChecks.Run();
+if (args is ["--photo-render", var encoder, var pattern, var result])
+    await PhotoChoiceChecks.Render(encoder, pattern, result);
 if (args.Contains("--photos"))
 {
     await PhotoDeliveryChecks.Run();

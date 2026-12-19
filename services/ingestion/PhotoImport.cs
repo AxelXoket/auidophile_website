@@ -11,11 +11,11 @@ public interface IPhotoGrant : IAsyncDisposable
     Task<bool> Hold(string source, long version, CancellationToken cancel);
 }
 
-public sealed class PhotoImport(HttpClient http, Func<IPhotoGrant> open)
+public sealed class PhotoImport(HttpClient http, Func<IPhotoGrant> open, Func<IPhotoGrant>? search = null)
 {
-    public PhotoImport(HttpClient http, NpgsqlDataSource data) : this(http, () => new GrantLock(data)) { }
+    public PhotoImport(HttpClient http, NpgsqlDataSource data) : this(http, () => new GrantLock(data), () => new GrantLock(data, search: true)) { }
 
-    private sealed class GrantLock(NpgsqlDataSource data) : IPhotoGrant
+    internal sealed class GrantLock(NpgsqlDataSource data, bool editing = false, bool search = false) : IPhotoGrant
     {
         private NpgsqlConnection? connection;
         private NpgsqlTransaction? transaction;
@@ -24,9 +24,11 @@ public sealed class PhotoImport(HttpClient http, Func<IPhotoGrant> open)
         {
             connection ??= await data.OpenConnectionAsync(cancel);
             transaction ??= await connection.BeginTransactionAsync(cancel);
-            await using var cmd = new NpgsqlCommand("SELECT ingestion.hold_photo($1,$2)", connection, transaction);
+            await using var cmd = new NpgsqlCommand("SELECT ingestion.hold_photo_use($1,$2,$3)", connection, transaction);
             cmd.Parameters.AddWithValue(source);
             cmd.Parameters.AddWithValue(version);
+            var extra = (editing ? Usage.EditMedia : Usage.None) | (search ? Usage.Search : Usage.None);
+            cmd.Parameters.AddWithValue((int)extra);
             return await cmd.ExecuteScalarAsync(cancel) is true;
         }
 
@@ -72,10 +74,65 @@ public sealed class PhotoImport(HttpClient http, Func<IPhotoGrant> open)
         input.Length is >= 4 and <= PhotoLibrary.MaximumBytes &&
         Convert.ToHexStringLower(await SHA256.HashDataAsync(input, token)) == digest;
 
-    public async Task<string> Fetch(string id, string directory, string site, CancellationToken cancel)
+    internal static async Task<string> Install(DirectoryInfo root, ReadOnlyMemory<byte> bytes, string digest,
+        IPhotoGrant final, string key, long revision, CancellationToken token)
     {
-        var entry = PhotoLibrary.Approvals().SingleOrDefault(x => x.Variant.Id == id);
-        if (entry == null || !FeedClient.IsEndpoint(entry.Original, out var url) ||
+        var target = Path.Combine(root.FullName, digest + ".jpg");
+        var pending = Path.Combine(root.FullName, Path.GetRandomFileName());
+        var created = false;
+        try
+        {
+            await using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 65536, FileOptions.Asynchronous))
+            {
+                created = true;
+                await file.WriteAsync(bytes, token);
+            }
+            if (!await final.Hold(key, revision, token)) return "denied";
+            await using var staged = OpenLocal(pending, FileShare.Delete);
+            if (!await Matches(staged, digest, token)) return "invalid";
+            if (!await final.Hold(key, revision, token)) return "denied";
+            token.ThrowIfCancellationRequested();
+            File.Move(pending, target, overwrite: false);
+            created = false;
+            return "stored";
+        }
+        finally { if (created) File.Delete(pending); }
+    }
+
+    public Task<string> Fetch(string id, string directory, string site, CancellationToken cancel) =>
+        Fetch(id, directory, site, cancel, PhotoLibrary.Approvals());
+
+    internal async Task<string> Fetch(string id, string directory, string site, CancellationToken cancel,
+        PhotoLibrary.Approval[] choices)
+    {
+        var candidates = choices.Where(x => x.Variant.Id == id).ToArray();
+        var detail = await FirstEligible(open);
+        if (search == null || candidates.Length < 2 || detail is not ("stored" or "unchanged")) return detail;
+
+        // An original licensed for detail pages may be ineligible for search.
+        var listing = await FirstEligible(search);
+        return listing is "denied" or "unchanged" ? detail : listing;
+
+        async Task<string> FirstEligible(Func<IPhotoGrant> permission)
+        {
+            var status = "invalid";
+            foreach (var entry in candidates)
+            {
+                status = await FetchOne(entry, directory, site, permission, cancel);
+                if (status is not ("denied" or "unavailable")) break;
+            }
+            return status;
+        }
+    }
+
+    private async Task<string> FetchOne(PhotoLibrary.Approval entry, string directory, string site,
+        Func<IPhotoGrant> permit, CancellationToken cancel)
+    {
+        bool Valid(ReadOnlySpan<byte> bytes) => JpegFrame.Matches(bytes, entry.Width, entry.Height) &&
+            Convert.ToHexStringLower(SHA256.HashData(bytes)) == entry.Sha256;
+        var id = entry.Variant.Id;
+        if (!FeedClient.IsEndpoint(entry.Original, out var url) ||
             !FeedClient.IsEndpoint(site, out var contact) || contact!.AbsolutePath != "/" ||
             !string.Equals(site, contact.GetLeftPart(UriPartial.Authority), StringComparison.Ordinal))
             return "invalid";
@@ -89,14 +146,17 @@ public sealed class PhotoImport(HttpClient http, Func<IPhotoGrant> open)
         try
         {
             string? existing = null;
-            await using (var permission = open())
+            await using (var permission = permit())
             {
                 if (!await permission.Hold(key, entry.GrantVersion, token)) return "denied";
                 if (new FileInfo(target).LinkTarget != null) return "conflict";
                 if (Path.Exists(target))
                 {
                     await using var saved = OpenLocal(target, FileShare.Read);
-                    existing = await Matches(saved, entry.Sha256, token) ? "unchanged" : "conflict";
+                    if (saved.Length is < 4 or > PhotoLibrary.MaximumBytes) return "conflict";
+                    var local = new byte[(int)saved.Length];
+                    await saved.ReadExactlyAsync(local, token);
+                    existing = Valid(local) ? "unchanged" : "conflict";
                     if (!await permission.Hold(key, entry.GrantVersion, token)) return "denied";
                 }
             }
@@ -120,32 +180,12 @@ public sealed class PhotoImport(HttpClient http, Func<IPhotoGrant> open)
             await body.CopyToAsync(buffer, token);
             token.ThrowIfCancellationRequested();
             var bytes = raw.AsMemory(0, (int)buffer.Position);
-            if (bytes.Length is < 4 or > PhotoLibrary.MaximumBytes ||
-                headers.ContentLength is long length && bytes.Length != length ||
-                Convert.ToHexStringLower(SHA256.HashData(bytes.Span)) != entry.Sha256) return "invalid";
+            if (headers.ContentLength is long length && bytes.Length != length || !Valid(bytes.Span))
+                return "invalid";
 
-            await using var final = open();
+            await using var final = permit();
             if (!await final.Hold(key, entry.GrantVersion, token)) return "denied";
-            var pending = Path.Combine(root.FullName, Path.GetRandomFileName());
-            var created = false;
-            try
-            {
-                await using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write,
-                    FileShare.None, 65536, FileOptions.Asynchronous))
-                {
-                    created = true;
-                    await file.WriteAsync(bytes, token);
-                }
-                if (!await final.Hold(key, entry.GrantVersion, token)) return "denied";
-                await using var staged = OpenLocal(pending, FileShare.Delete);
-                if (!await Matches(staged, entry.Sha256, token)) return "invalid";
-                if (!await final.Hold(key, entry.GrantVersion, token)) return "denied";
-                token.ThrowIfCancellationRequested();
-                File.Move(pending, target, overwrite: false);
-                created = false;
-                return "stored";
-            }
-            finally { if (created) File.Delete(pending); }
+            return await Install(root, bytes, entry.Sha256, final, key, entry.GrantVersion, token);
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return "timeout"; }
         catch (HttpRequestException) { return "unavailable"; }

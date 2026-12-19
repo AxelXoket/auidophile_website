@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: The Audiophile Catalog
-  version: 1.8.0
+  version: 1.9.0
   description: The synthetic flag identifies the demo and its sample offers.
 servers:
   - url: /api/v1
@@ -166,7 +166,7 @@ paths:
       - url: /
     get:
       operationId: getProductPhoto
-      description: Fetch the current original using the catalog photo URL. Responses are private and must not be stored.
+      description: Fetch the selected original or reviewed presentation using the catalog photo URL. Responses are private and must not be stored.
       parameters:
         - $ref: '#/components/parameters/id'
         - name: hash
@@ -175,7 +175,7 @@ paths:
           schema: { type: string, minLength: 64, maxLength: 64, pattern: '^[a-f0-9]{64}$' }
       responses:
         '200':
-          description: Original JPEG with its license and source.
+          description: Selected JPEG with its license and source.
           headers:
             Link:
               required: true
@@ -507,19 +507,39 @@ components:
             - { $ref: '#/components/schemas/DeviceSupport' }
         lowestTotal: { $ref: '#/components/schemas/Amount' }
         photo:
-          description: Unmodified approved photograph. Show the credit, source and license with the photo.
+          description: Show credit, source and license. Label enhanced photos and use original dimensions for resolution claims.
           type: [object, 'null']
-          required: [url, width, height, source, credit, license]
+          required: [url, width, height, source, credit, license, kind, original]
           properties:
             url: { type: string, pattern: '^/media/products/[a-z0-9-]+/[a-f0-9]{64}\.jpg$' }
-            width: { type: integer, minimum: 1080 }
-            height: { type: integer, minimum: 1080 }
+            width: { type: integer, minimum: 1 }
+            height: { type: integer, minimum: 1 }
             source: { type: string, format: uri }
             credit: { type: string, minLength: 1 }
             license: { type: string, format: uri }
-          anyOf:
-            - properties: { width: { minimum: 1920 } }
-            - properties: { height: { minimum: 1920 } }
+            kind: { enum: [original, enhanced] }
+            processing: { enum: [null, soft-luma-v1] }
+            original:
+              type: object
+              required: [sha256, width, height]
+              properties:
+                sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+                width: { type: integer, minimum: 1 }
+                height: { type: integer, minimum: 1 }
+          if:
+            type: object
+            properties: { kind: { const: enhanced } }
+          then:
+            required: [processing]
+            properties:
+              processing: { const: soft-luma-v1 }
+              original:
+                not:
+                  anyOf:
+                    - properties: { width: { minimum: 1920 }, height: { minimum: 1080 } }
+                    - properties: { height: { minimum: 1920 }, width: { minimum: 1080 } }
+          else:
+            properties: { processing: { type: 'null' } }
     Measurements:
       type: array
       description: Reviewed series for this variant. An empty array means no eligible evidence.

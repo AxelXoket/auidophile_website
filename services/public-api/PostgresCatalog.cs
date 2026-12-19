@@ -34,21 +34,40 @@ public sealed class PostgresCatalog(NpgsqlDataSource source)
             return snapshot;
 
         // A product without a photo may also lose its supporting evidence between statements.
-        var requested = snapshot.Variants.Select(v => new
-        {
-            Variant = v,
-            Sha256 = photos.TryGetValue(v.Id, out var photo) && photo.Variant == v ? photo.Sha256 : null
-        }).ToArray();
-        if (!requested.Any(item => item.Sha256 != null)) return snapshot;
+        var rows = snapshot.Variants.Select(v => (Variant: v, Hashes: photos.TryGetValue(v.Id, out var photo)
+            ? photo.Originals().Where(p => p.Variant == v).Select(p => p.Sha256).ToArray() : [])).ToArray();
+        var count = rows.Length == 0 ? 0 : rows.Max(r => r.Hashes.Length);
+        if (count == 0) return snapshot;
 
-        await using var grants = source.CreateCommand("SELECT read_model.photo_grants($1,$2,$3)::text");
+        // One statement snapshot, with one distinct variant per position in each batch.
+        var batches = Enumerable.Range(0, count).Select(rank => rows.Select(row => new
+        {
+            row.Variant, Sha256 = row.Hashes.ElementAtOrDefault(rank)
+        }));
+        await using var grants = source.CreateCommand("""
+            SELECT CASE WHEN grants IS NOT NULL THEN coalesce((
+                SELECT jsonb_object_agg(key,value) FROM jsonb_each(grants)
+                WHERE (value->>'ExpiresAt')::timestamptz < timestamptz '10000-01-01 00:00:00+00'
+            ), '{}'::jsonb)::text END
+            FROM jsonb_array_elements($3) AS requests(batch)
+            CROSS JOIN LATERAL read_model.photo_grants($1,$2,batch) AS approvals(grants)
+            """);
         grants.Parameters.AddWithValue(snapshot.PublicationVersion);
         grants.Parameters.AddWithValue(snapshot.RightsVersion);
-        grants.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(requested));
-        if (await grants.ExecuteScalarAsync(cancel) is not string json ||
-            JsonSerializer.Deserialize<Dictionary<string, Grant>>(json) is not { } approved)
-            throw new CatalogUnavailableException();
-        return snapshot with { Grants = snapshot.Grants.SetItems(approved) };
+        grants.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(batches));
+        await using var reader = await grants.ExecuteReaderAsync(cancel);
+        var approved = snapshot.Grants.ToBuilder();
+        int returned = 0;
+        while (await reader.ReadAsync(cancel))
+        {
+            if (reader.IsDBNull(0) ||
+                JsonSerializer.Deserialize<Dictionary<string, Grant>>(reader.GetString(0)) is not { } items)
+                throw new CatalogUnavailableException();
+            foreach (var pair in items) approved[pair.Key] = pair.Value;
+            returned++;
+        }
+        if (returned != count) throw new CatalogUnavailableException();
+        return snapshot with { Grants = approved.ToImmutable() };
     }
 
     private readonly DbContextOptions<DbContext> options =

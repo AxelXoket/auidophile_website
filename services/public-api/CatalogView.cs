@@ -130,7 +130,7 @@ public sealed class CatalogView(Snapshot snapshot, CatalogQuery context, DateTim
         var text = search || snapshot.Window != null ? [] : snapshot.Editorial.Where(t =>
             t.VariantId == variant.Id && t.Lang == context.Lang && now < t.ExpiresAt).ToArray();
         return new(variant, type, total,
-            photo?.Visible(snapshot, variant, now, search) == true ? photo.Info : null,
+            photo?.Select(snapshot, variant, now, search)?.Info,
             snapshot.Fields.IsDefaultOrEmpty ? [] : Fields(variant, comparison),
             search ? [] : snapshot.Reviews.Where(r => r.VariantId == variant.Id &&
                 r.ObservedAt <= now && now < r.ExpiresAt).ToArray(), Compatibility(variant.Id))

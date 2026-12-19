@@ -17,7 +17,7 @@ public enum Usage
 {
     None = 0, Display = 1, History = 2, Search = 4, Notify = 8,
     Media = 16, Commercial = 32, Store = 64, Read = 128,
-    Summarize = 256, Embed = 512, Transfer = 1024
+    Summarize = 256, Embed = 512, Transfer = 1024, EditMedia = 2048
 }
 
 public sealed record Grant(long Version, Usage Allowed, DateTimeOffset ExpiresAt)

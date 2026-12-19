@@ -71,6 +71,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [037](../database/037_payments.sql) | [Payment records and closed sales](../services/accounts/README.md#payment-records) |
 | [038](../database/038_payment_summary.sql) | [Payment summary](#operation-summaries) |
 | [039](../database/039_feed_replay.sql) | [Repeated feed events](#refresh-and-recovery) |
+| [040](../database/040_photo_editing.sql) | [Optional photo processing](#original-photo-import) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -79,6 +80,7 @@ Give each process its own login role and `CATALOG_DATABASE`. Keep credentials ou
 | `preview phone-path` or `preview opra` | None | Fetch one live public document and print its status, count, and digest |
 | `discover` | `catalog_ingestion` | Refresh approved directory candidates for private review |
 | `photos <variant>` | `catalog_ingestion` | Install one approved original into a managed photo directory |
+| `enhance <variant> [--search]` | `catalog_ingestion` | Prepare a local JPEG for review |
 | `collect` | `catalog_ingestion` | Fetch a due source and queue its validated contents |
 | `publish` | `catalog_projection` | Check the source version and rights again, then update the projection |
 | `expire` | `catalog_projection` | Remove expired field evidence |
@@ -118,7 +120,7 @@ Launch, product updates, recurring issues, firmware and promotion dates require 
 
 Review the [original and its license](../services/ingestion/README.md#product-photos) before recording a grant. For an approved variant and lowercase SHA-256 digest, the source key is `photo:` followed by the lowercase SHA-256 of the UTF-8 bytes of `variant:digest`. The current grant version must match the approval. Require read, storage, display, media and commercial rights. Search requires separate permission.
 
-Use the ingestion connection and a pre-existing, trusted `CATALOG_PHOTOS` directory. Only the import process needs write access. Set `CATALOG_CONTACT_SITE` to a public HTTPS project origin that provides a contact page, without a path, trailing slash or credentials. The origin appears in the outgoing HTTP header. Follow the [source identification policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy).
+Use the ingestion connection and a pre-existing, trusted `CATALOG_PHOTOS` directory. Only import and optional preparation need write access. Set `CATALOG_CONTACT_SITE` to a public HTTPS project origin that provides a contact page, without a path, trailing slash or credentials. The origin appears in the outgoing HTTP header. Follow the [source identification policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy).
 
 Run this command only after authorizing the source. It can contact the approved server.
 
@@ -126,7 +128,11 @@ Run this command only after authorizing the source. It can contact the approved 
 dotnet worker/bin/Debug/net10.0/CatalogWorker.dll photos airpods-pro-3
 ```
 
-The command accepts an exact variant ID. It uses the embedded original URL, rejects redirects and checks the content digest. It releases the database connection during HTTP and rechecks the grant before staging and installing the file. The target is never overwritten. `stored` and `unchanged` return exit code 0. Review a `conflict` separately. An unavailable source or missing permission returns 1. Missing settings return 2. There is no automatic retry.
+The command accepts an exact variant ID. It tries approved sources in [review order](../services/ingestion/README.md#product-photos), skipping denied or unavailable sources. When a variant has several sources, it also resolves the best search-eligible file. Both routes can share the same original. It uses the embedded original URL, rejects redirects and checks dimensions and content digest. It releases the database connection during HTTP and rechecks the grant before staging and installing the file. The target is never overwritten. `stored` and `unchanged` return exit code 0. Review a `conflict` separately. An unavailable source or missing permission returns 1. Missing settings return 2. There is no automatic retry.
+
+For an eligible lower-resolution original, grant `EditMedia` (2048) in addition to the original permissions and set `CATALOG_FFMPEG` to a trusted absolute FFmpeg executable path. Run `dotnet worker/bin/Debug/net10.0/CatalogWorker.dll enhance <variant>` with the same database and directory. Add `--search` to prepare the best eligible search source when its grant differs. The optional command accepts local bytes only. It checks the output by decoding it again before installation. The `soft-luma-v1` recipe applies mild denoising, proportional Lanczos scaling, a small contrast adjustment and luma sharpening. It limits enlargement to twice each dimension and the long edge to 4096 pixels. Larger sources stay unchanged. The worker releases grant locks during encoding and checks rights again before writing a separate file. No edit rights are inferred from display rights.
+
+`original` leaves the original intact. `review` prints the two digests, dimensions and recipe. Both exit with 0. No output becomes visible until [visual review and approval](../services/ingestion/README.md#product-photos). A conflict, failed verification or permission loss returns 1. Missing configuration returns 2.
 
 The running `serve` process picks up installed files on the next [photo scan](../services/ingestion/README.md#product-photos). Changing the embedded approval record requires a new build and restart. New requests still require a current grant. The import command leaves existing files in place. Apply the source retention policy to the directory and backups independently, including any staging file left after a process crash.
 
