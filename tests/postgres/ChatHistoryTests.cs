@@ -398,9 +398,14 @@ public sealed partial class CatalogTests
         await using var admin=await fixture.Connect(db);
         await using var worker=await fixture.Connect(db,"test_intelligence");
         await using var hold=await fixture.Connect(db);
+        await using var observer=await fixture.Connect(db,"test_observer");
+        async Task CheckBacklog(int count) =>
+            Assert.Equal(count, (int?)(await Summary(observer))["research"]!["expiredChats"]);
         await Execute(admin,ActivateResearch);
         var first=await CreatedJob(a,auth.Token,route:ChatRoute);
         var last=await CreatedJob(b,other.Token,route:ChatRoute);
+        await CheckBacklog(0);
+        Assert.Single((await ExportPage(a,auth.Token,"requests",200))!["items"]!.AsArray());
         await Execute(admin,$"""
             UPDATE research.job SET temporary_until=clock_timestamp()-interval '2 hours';
             UPDATE research.job SET temporary_until=clock_timestamp()-interval '1 hour' WHERE id='{last}';
@@ -412,14 +417,18 @@ public sealed partial class CatalogTests
             )
             INSERT INTO billing.reservation(job_id,ceiling) SELECT id,20 FROM pending
             """);
+        await CheckBacklog(33);
         await using var tx=await hold.BeginTransactionAsync(Cancel);
         await Execute(hold,$"SELECT id FROM research.job WHERE id<>'{last}' FOR UPDATE");
         Assert.Equal(0L,await Scalar(worker,"SELECT count(*) FROM research.claim('local')"));
         Assert.Equal(32L,await Scalar(admin,"SELECT count(*) FROM research.job"));
         Assert.Equal("Released",await Scalar(admin,$"SELECT status FROM billing.reservation WHERE job_id='{last}'"));
+        await CheckBacklog(32);
+        Assert.Empty((await ExportPage(a,auth.Token,"requests",200))!["items"]!.AsArray());
         await tx.CommitAsync(Cancel);
         Assert.Equal(0L,await Scalar(worker,"SELECT count(*) FROM research.claim('local')"));
         Assert.Equal(0L,await Scalar(admin,"SELECT count(*) FROM research.job"));
         Assert.Equal(33L,await Scalar(admin,"SELECT count(*) FROM research.removed"));
+        await CheckBacklog(0);
     }
 }
