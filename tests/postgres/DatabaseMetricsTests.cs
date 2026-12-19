@@ -116,6 +116,7 @@ public sealed partial class CatalogTests
     [Theory]
     [InlineData("stats")]
     [InlineData("costs")]
+    [InlineData("payments")]
     public async Task ObserverTimingIncludesAuthorizationAndSummary(string mode)
     {
         var db = await Published();

@@ -7,8 +7,8 @@ using Catalog.PublicApi;
 using Catalog.Publication;
 using Npgsql;
 
-if (args is ["stats" or "costs"])
-    return await Operations.Print(args[0], Environment.GetEnvironmentVariable("CATALOG_OBSERVER_DATABASE"));
+if (args is [var summary] && Operations.IsSummary(summary))
+    return await Operations.Print(summary, Environment.GetEnvironmentVariable("CATALOG_OBSERVER_DATABASE"));
 
 if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
 {

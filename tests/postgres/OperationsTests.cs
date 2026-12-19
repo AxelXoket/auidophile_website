@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using System.Text.Json.Nodes;
+using Catalog.Accounts;
 using Npgsql;
 using Xunit;
 using static Catalog.Tests.DatabaseFixture;
@@ -86,9 +87,17 @@ public sealed class WorkerMetricTests
 
 public sealed partial class CatalogTests
 {
-    private static async Task<JsonObject> Summary(NpgsqlConnection observer, string mode = "stats") =>
-        JsonNode.Parse((string)(await Scalar(observer, mode == "stats"
-            ? "SELECT operations.stats()::text" : "SELECT operations.costs()::text"))!)!.AsObject();
+    private static async Task<JsonObject> Summary(NpgsqlConnection observer, string mode = "stats")
+    {
+        var sql = mode switch
+        {
+            "stats" => "SELECT operations.stats()::text",
+            "costs" => "SELECT operations.costs()::text",
+            "payments" => "SELECT operations.payments()::text",
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        };
+        return JsonNode.Parse((string)(await Scalar(observer,sql))!)!.AsObject();
+    }
 
     [Theory]
     [InlineData("test_reader")]
@@ -108,6 +117,7 @@ public sealed partial class CatalogTests
         Assert.Equal(false, await Scalar(other, "SELECT has_schema_privilege('operations','USAGE')"));
         Assert.True(await ReadDenied(other, "operations.stats()"));
         Assert.True(await ReadDenied(other, "operations.costs()"));
+        Assert.True(await ReadDenied(other, "operations.payments()"));
     }
 
     [Fact]
@@ -124,7 +134,7 @@ public sealed partial class CatalogTests
             WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m')
                 AND has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE')
             """));
-        Assert.Equal(2L, await Scalar(observer, """
+        Assert.Equal(3L, await Scalar(observer, """
             SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
             WHERE n.nspname='operations' AND p.pronargs=0 AND p.prosecdef AND p.provolatile='s'
                 AND has_function_privilege(p.oid,'EXECUTE')
@@ -132,11 +142,171 @@ public sealed partial class CatalogTests
                     WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
             """));
         foreach (var table in new[] { "billing.reservation","research.job","alerts.watch","accounts.member",
-            "ingestion.feed","projection.feed_health" })
+            "ingestion.feed","projection.feed_health","payments.purchase","payments.discrepancy",
+            "payments.refund","payments.current_dispute" })
         {
             Assert.True(await ReadDenied(observer,table));
             await Denied("42501", () => Execute(observer, "DELETE FROM " + table + " WHERE false"));
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FinancialWritersCannotReadPaymentTotals(bool settlement)
+    {
+        var db = await fixture.CreateDatabase();
+        await using var writer = await MoneyConnection(db,settlement);
+        Assert.Equal(false,await Scalar(writer,"SELECT has_schema_privilege('operations','USAGE')"));
+        Assert.Equal(false,await Scalar(writer,"""
+            SELECT has_function_privilege(p.oid,'EXECUTE') FROM pg_proc p
+            JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='operations' AND p.proname='payments'
+            """));
+        Assert.True(await ReadDenied(writer,"operations.payments()"));
+    }
+
+    [Fact]
+    public async Task MissingPaymentSummaryCannotFallBackToResearchCosts()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        var login = fixture.Connection(db,"test_observer");
+        Assert.Equal(true,await Scalar(admin,"SELECT to_regprocedure('operations.payments()') IS NOT NULL"));
+        await Execute(admin,"ALTER FUNCTION operations.payments() RENAME TO unavailable");
+        using var missing = new WorkerProcess("payments","",observer:login);
+        Assert.Empty(await missing.Summary(1,"Operation summary unavailable."));
+        using var costs = new WorkerProcess("costs","",observer:login);
+        Assert.Equal(0,(int?)JsonNode.Parse(await costs.Summary(0))!["reserved"]);
+        using var stats = new WorkerProcess("stats","",observer:login);
+        Assert.Equal(0,(int?)JsonNode.Parse(await stats.Summary(0))!["watchesDue"]);
+    }
+
+    private const string EmptyPayments = """
+        {"pending":0,"failed":0,"captured":0,"oldestPendingSeconds":null,"invalidPendingTimes":0,
+         "amountDifferences":0,"currencyDifferences":0,"refundMismatches":0,
+         "warnings":0,"open":0,"won":0,"lost":0,"withdrawn":0,"reversed":0}
+        """;
+
+    [Fact]
+    public async Task PendingPaymentAgeIgnoresInvalidTimesAndCompletedPurchases()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        await using var observer = await fixture.Connect(db,"test_observer");
+        using var sale = await Sale.Create(admin);
+        await using var ledger = await MoneyConnection(db);
+        var expected = JsonNode.Parse(EmptyPayments)!;
+        Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
+        await using (var tx = await ledger.BeginTransactionAsync(Cancel))
+        {
+            Assert.Equal(201,await Scalar(ledger,sale.Reserve()));
+            Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
+            await tx.RollbackAsync(Cancel);
+        }
+        Assert.Equal(201,await Scalar(ledger,sale.Reserve()));
+        Assert.Equal(204,await sale.Event(ledger,"failed"));
+        await Execute(admin,"UPDATE payments.purchase SET created_at=now()-interval '1 day'");
+        expected["failed"]=1;
+        foreach (var time in new[] { "'infinity'","'-infinity'","now()+interval '1 day'" })
+        {
+            var operation=Guid.NewGuid();
+            Assert.Equal(201,await Scalar(ledger,sale.Reserve(operation)));
+            await Execute(admin,$"UPDATE payments.purchase SET created_at={time} WHERE id='{operation}'");
+        }
+        expected["pending"]=3;
+        expected["invalidPendingTimes"]=3;
+        Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
+        foreach (var seconds in new[] { 180, 10 })
+        {
+            var operation=Guid.NewGuid();
+            Assert.Equal(201,await Scalar(ledger,sale.Reserve(operation)));
+            await Execute(admin,$"UPDATE payments.purchase SET created_at=now()-interval '{seconds} seconds' WHERE id='{operation}'");
+        }
+        expected["pending"]=5;
+        var actual=await Summary(observer,"payments");
+        var age=(long)actual["oldestPendingSeconds"]!;
+        Assert.InRange(age,180,210);
+        expected["oldestPendingSeconds"]=age;
+        Assert.True(JsonNode.DeepEquals(expected,actual));
+    }
+
+    [Fact]
+    public async Task PaymentSummaryCountsEachReceiptAndOnlyTheLastDisputeRevision()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        await using var observer = await fixture.Connect(db,"test_observer");
+        using var sale = await Sale.Create(admin);
+        await using var ledger = await MoneyConnection(db);
+        await using var periods = await MoneyConnection(db,true);
+        var payment = sale.Payment;
+        Assert.Equal(201,await Scalar(ledger,sale.Reserve()));
+        Assert.Equal(204,await sale.Event(ledger));
+        foreach (var unit in new[] { payment.Currency,"XXX","XXX" })
+        {
+            var key=Guid.NewGuid();
+            var snapshot=sale.Snapshot() with { Payment=payment with { Currency=unit,Minor=1 } };
+            Assert.Equal(409,await sale.Send(periods,snapshot,key));
+            Assert.Equal(409,await sale.Send(periods,snapshot,key));
+        }
+        Assert.Equal(204,await sale.Send(periods,sale.Snapshot()));
+        var expected=JsonNode.Parse(EmptyPayments)!;
+        expected["captured"]=1;
+        expected["amountDifferences"]=1;
+        expected["currencyDifferences"]=2;
+        foreach (var stage in new[] { "warning","open","won","lost","withdrawn","reversed" })
+        {
+            var latest=new DisputeNotice(payment,Guid.NewGuid(),2,stage);
+            var key=Guid.NewGuid();
+            Assert.Equal(204,await sale.Send(ledger,latest,key));
+            Assert.Equal(204,await sale.Send(ledger,latest,key));
+            Assert.Equal(204,await sale.Send(ledger,latest with { Revision=1,Stage="open" }));
+            expected[stage=="warning" ? "warnings" : stage]=1;
+            Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
+        }
+        await Execute(admin,$"DELETE FROM accounts.member WHERE id='{sale.Member}'");
+        using var worker=new WorkerProcess("payments","",observer:fixture.Connection(db,"test_observer"));
+        Assert.True(JsonNode.DeepEquals(expected,JsonNode.Parse(await worker.Summary(0))));
+    }
+
+    [Fact]
+    public async Task PaymentRefundsBalanceSeparatelyForEachPurchase()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        await using var observer = await fixture.Connect(db,"test_observer");
+        using var sale = await Sale.Create(admin);
+        await using var ledger = await MoneyConnection(db);
+        var first = sale.Payment;
+        var second = first with { Operation=Guid.NewGuid(),Transaction=Guid.NewGuid(),Currency="XXX" };
+        var version = Guid.NewGuid();
+        await Execute(admin,$"""
+            INSERT INTO payments.price VALUES ('{version}','{sale.Plan}','{first.Provider}','YY','{second.Currency}',{second.Minor},1);
+            INSERT INTO payments.sale VALUES ('{version}');
+            """);
+        Assert.Equal(201,await Scalar(ledger,sale.Reserve()));
+        Assert.Equal(201,await Scalar(ledger,sale.Reserve(second.Operation,price:version,market:"YY")));
+        Assert.Equal(204,await sale.Event(ledger));
+        Assert.Equal(204,await sale.Event(ledger,value:second));
+        foreach (var amount in new[] { 20,30 })
+        {
+            var key=Guid.NewGuid();
+            var part=first with { Minor=amount };
+            Assert.Equal(204,await sale.Event(ledger,"refund",value:part,refund:key));
+            Assert.Equal(204,await sale.Event(ledger,"refund",value:part,refund:key));
+        }
+        var expected=JsonNode.Parse(EmptyPayments)!;
+        expected["captured"]=2;
+        Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
+        await Execute(admin,$"""
+            UPDATE payments.purchase SET refunded=refunded+CASE WHEN id='{first.Operation}' THEN -1 ELSE 1 END;
+            """);
+        expected["refundMismatches"]=2;
+        Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
+        await Execute(admin,$"UPDATE payments.purchase SET refunded=0 WHERE id='{second.Operation}'");
+        expected["refundMismatches"]=1;
+        Assert.True(JsonNode.DeepEquals(expected,await Summary(observer,"payments")));
     }
 
     private const string TwoAccounts = """
@@ -307,6 +477,7 @@ public sealed partial class CatalogTests
     [Theory]
     [InlineData("stats")]
     [InlineData("costs")]
+    [InlineData("payments")]
     public async Task WorkerSummariesUseAnExplicitConnection(string mode)
     {
         var db = await fixture.CreateDatabase();
@@ -344,6 +515,7 @@ public sealed partial class CatalogTests
     [Theory]
     [InlineData("stats")]
     [InlineData("costs")]
+    [InlineData("payments")]
     public async Task SummariesRejectAdministrativeConnections(string mode)
     {
         var db = await fixture.CreateDatabase();
@@ -361,6 +533,14 @@ public sealed partial class CatalogTests
     [InlineData("costs","extra")]
     [InlineData("costs","fraction")]
     [InlineData("costs","wrong-null")]
+    [InlineData("payments","extra")]
+    [InlineData("payments","invalid-age")]
+    [InlineData("payments","invalid-count")]
+    [InlineData("payments","missing-failed")]
+    [InlineData("payments","identifier")]
+    [InlineData("payments","invalid-total")]
+    [InlineData("payments","count-overflow")]
+    [InlineData("payments","age-overflow")]
     public async Task UnexpectedSummaryFieldsNeverReachOutput(string mode,string error)
     {
         var db = await fixture.CreateDatabase();
@@ -377,16 +557,44 @@ public sealed partial class CatalogTests
             case "extra": body["sample"]="private"; break;
             case "fraction": body["settled"]=1.5; break;
             case "wrong-null": body["partial"]=null; break;
+            case "invalid-age": body["oldestPendingSeconds"]=-1; break;
+            case "invalid-count": body["currencyDifferences"]=1.5; break;
+            case "missing-failed": body.Remove("failed"); break;
+            case "identifier": body["lost"]="private"; break;
+            case "invalid-total": body["pending"]=null; break;
+            case "count-overflow": body["captured"]=(decimal)long.MaxValue+1; break;
+            case "age-overflow": body["oldestPendingSeconds"]=(decimal)long.MaxValue+1; break;
             default: throw new ArgumentOutOfRangeException(nameof(error));
         }
-        await Execute(admin,$"""
+        await ReplaceSummary(admin,mode,body);
+        using var worker = new WorkerProcess(mode,"",observer:fixture.Connection(db,"test_observer"));
+        Assert.Empty(await worker.Summary(1,"Operation summary unavailable."));
+    }
+
+    private static Task ReplaceSummary(NpgsqlConnection admin, string mode, JsonObject body) =>
+        Execute(admin,$"""
             CREATE OR REPLACE FUNCTION operations.{mode}() RETURNS jsonb
             LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
                 SELECT '{body.ToJsonString()}'::jsonb
             $$;
             """);
+
+    [Theory]
+    [InlineData("payments")]
+    [InlineData("costs")]
+    public async Task SummaryNumbersRespectTheirOwnRange(string mode)
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        var body = await Summary(admin,mode);
+        if (mode=="payments")
+        {
+            foreach (var field in body.Select(pair => pair.Key).ToArray()) body[field]=long.MaxValue;
+        }
+        else body["spentMicros"]=(decimal)long.MaxValue+1;
+        await ReplaceSummary(admin,mode,body);
         using var worker = new WorkerProcess(mode,"",observer:fixture.Connection(db,"test_observer"));
-        Assert.Empty(await worker.Summary(1,"Operation summary unavailable."));
+        Assert.True(JsonNode.DeepEquals(body,JsonNode.Parse(await worker.Summary(0))));
     }
 
     [Fact]
@@ -439,5 +647,86 @@ public sealed partial class CatalogTests
         }
         finally { Environment.SetEnvironmentVariable("CATALOG_DATABASE",previous); }
         Assert.Equal("1:operation=notify,outcome=idle",Assert.Single(signals));
+    }
+
+    [Theory]
+    [InlineData("stats", "table")]
+    [InlineData("costs", "table")]
+    [InlineData("payments", "table")]
+    [InlineData("stats", "column")]
+    [InlineData("costs", "column")]
+    [InlineData("payments", "column")]
+    [InlineData("stats", "update")]
+    [InlineData("costs", "update")]
+    [InlineData("payments", "update")]
+    [InlineData("payments", "delete")]
+    [InlineData("payments", "extension")]
+    [InlineData("payments", "new-schema")]
+    public async Task SummariesRefuseDirectDataGrants(string mode, string kind)
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        var login = fixture.Connection(db, "test_observer");
+        if (kind == "table")
+            await Execute(admin, "GRANT USAGE ON SCHEMA payments TO test_observer");
+        if (kind == "extension")
+            await Execute(admin, "CREATE TABLE catalog_text.sample(n integer)");
+        if (kind == "new-schema")
+            await Execute(admin, """
+                CREATE SCHEMA incoming AUTHORIZATION catalog_migration;
+                CREATE TABLE incoming.sample(n integer)
+                """);
+        var (privilege, role) = kind switch
+        {
+            "table" => ("SELECT ON payments.purchase", "test_observer"),
+            "column" => ("SELECT (state) ON payments.purchase", "catalog_observer"),
+            "update" => ("UPDATE (state) ON payments.purchase", "catalog_observer"),
+            "delete" => ("DELETE ON payments.purchase", "test_observer"),
+            "extension" => ("SELECT ON catalog_text.sample", "test_observer"),
+            "new-schema" => ("SELECT ON incoming.sample", "test_observer"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        await Execute(admin, $"GRANT {privilege} TO {role}");
+        if (kind == "table")
+        {
+            await using var observer = await fixture.Connect(db, "test_observer");
+            Assert.Equal(0L, await Scalar(observer, "SELECT count(*) FROM payments.purchase"));
+        }
+        using var rejected = new WorkerProcess(mode, "", observer:login);
+        Assert.Empty(await rejected.Summary(1, "Operation summary unavailable."));
+
+        await Execute(admin, $"REVOKE {privilege} FROM {role}");
+        if (kind == "table")
+            await Execute(admin, "REVOKE USAGE ON SCHEMA payments FROM test_observer");
+        using var restored = new WorkerProcess(mode, "", observer:login);
+        Assert.True(JsonNode.DeepEquals(await Summary(admin, mode), JsonNode.Parse(await restored.Summary(0))));
+    }
+
+    [Fact]
+    public async Task ObserverIgnoresTablesOutsideApplicationSchemas()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        await Execute(admin, """
+            CREATE SCHEMA reporting;
+            CREATE TABLE reporting.sample(n integer);
+            GRANT USAGE ON SCHEMA reporting TO test_observer;
+            GRANT SELECT ON reporting.sample TO test_observer
+            """);
+        using var worker = new WorkerProcess("payments", "", observer:fixture.Connection(db, "test_observer"));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(EmptyPayments), JsonNode.Parse(await worker.Summary(0))));
+    }
+
+    [Fact]
+    public async Task PaymentSummaryAcceptsZeroSeconds()
+    {
+        var db = await fixture.CreateDatabase();
+        await using var admin = await fixture.Connect(db);
+        var body = JsonNode.Parse(EmptyPayments)!.AsObject();
+        body["pending"] = 1;
+        body["oldestPendingSeconds"] = 0;
+        await ReplaceSummary(admin, "payments", body);
+        using var worker = new WorkerProcess("payments", "", observer:fixture.Connection(db, "test_observer"));
+        Assert.True(JsonNode.DeepEquals(body, JsonNode.Parse(await worker.Summary(0))));
     }
 }

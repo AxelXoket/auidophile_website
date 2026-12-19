@@ -37,7 +37,7 @@ public sealed partial class CatalogTests
         public WorkerProcess(string mode, string database, bool once = false, string? input = null,
             string? photo = null, string? directory = null, string? observer = null)
         {
-            var info = Command(input != null, mode is "stats" or "costs" or "serve");
+            var info = Command(input != null, mode is "stats" or "costs" or "payments" or "serve");
             info.ArgumentList.Add(Executable(mode));
             info.ArgumentList.Add(mode);
             if (once) info.ArgumentList.Add("--once");

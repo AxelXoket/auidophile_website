@@ -53,13 +53,21 @@ internal static class Operations
             AND pg_catalog.pg_has_role(r.oid,'catalog_observer','USAGE')
             AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid
                 AND (m.roleid<>'catalog_observer'::regrole OR m.admin_option))
+            AND NOT EXISTS (
+                SELECT FROM pg_catalog.pg_class t JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+                WHERE t.relkind IN ('r','p','v','m','f')
+                    AND (n.nspowner='catalog_migration'::regrole OR n.nspname IN (
+                        'rights','projection','read_model','accounts','ingestion','research','billing',
+                        'catalog_text','alerts','membership','operations','payments'))
+                    AND (pg_catalog.has_any_column_privilege(t.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+                        OR pg_catalog.has_table_privilege(t.oid,'DELETE,TRUNCATE,TRIGGER,MAINTAIN')))
         FROM pg_catalog.pg_roles r WHERE rolname=session_user
         """;
 
     // Validate the entire document before printing anything, including after a schema upgrade.
     private static bool Valid(string mode, string payload)
     {
-        static bool Counts(JsonElement item, params string[] keys)
+        bool Counts(JsonElement item, params string[] keys)
         {
             if (item.ValueKind != JsonValueKind.Object || item.EnumerateObject().Count() != keys.Length) return false;
             foreach (var key in keys)
@@ -68,12 +76,16 @@ internal static class Operations
                 if (!item.TryGetProperty(optional ? key[..^1] : key, out var value)) return false;
                 if (optional && value.ValueKind == JsonValueKind.Null) continue;
                 if (value.ValueKind != JsonValueKind.Number || !value.GetRawText().All(char.IsAsciiDigit)) return false;
+                if (mode == "payments" && !value.TryGetInt64(out _)) return false;
             }
             return true;
         }
 
         using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth=3, AllowDuplicateProperties=false });
         var root = document.RootElement;
+        if (mode == "payments") return Counts(root,"pending","failed","captured","oldestPendingSeconds?",
+            "invalidPendingTimes","amountDifferences","currencyDifferences","refundMismatches",
+            "warnings","open","won","lost","withdrawn","reversed");
         if (mode == "costs") return Counts(root, "reserved","reservedMicros","released","settled","partial",
             "spentMicros","unresolved","unknownAmounts","observedMicros?");
         return root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 4 &&
@@ -88,14 +100,16 @@ internal static class Operations
                 "samples","invalidSamples","queueP95Ms?","receiptP95Ms?");
     }
 
+    internal static bool IsSummary(string mode) => mode is "stats" or "costs" or "payments";
+
     public static async Task<int> Print(string mode, string? connection)
     {
-        if (string.IsNullOrWhiteSpace(connection) || mode is not ("stats" or "costs")) return 2;
+        if (string.IsNullOrWhiteSpace(connection) || !IsSummary(mode)) return 2;
         try
         {
             var settings = new NpgsqlConnectionStringBuilder(connection)
             {
-                Pooling = false, Timeout = 5, CommandTimeout = 5
+                Pooling = false, Timeout = 5, CommandTimeout = 5, SearchPath = "pg_catalog"
             };
             if (string.IsNullOrWhiteSpace(settings.Host) || string.IsNullOrWhiteSpace(settings.Username) ||
                 string.IsNullOrWhiteSpace(settings.Database) ||
@@ -108,7 +122,12 @@ internal static class Operations
             await using var db = await source.OpenConnectionAsync(timeout.Token);
             await using var check = new NpgsqlCommand(Observer, db);
             if (await check.ExecuteScalarAsync(timeout.Token) is not true) return Unavailable();
-            var sql = mode == "stats" ? "SELECT operations.stats()::text" : "SELECT operations.costs()::text";
+            var sql = mode switch
+            {
+                "payments" => "SELECT operations.payments()::text",
+                "costs" => "SELECT operations.costs()::text",
+                _ => "SELECT operations.stats()::text"
+            };
             await using var command = new NpgsqlCommand(sql, db);
             if (await command.ExecuteScalarAsync(timeout.Token) is not string payload || !Valid(mode, payload))
                 return Unavailable();

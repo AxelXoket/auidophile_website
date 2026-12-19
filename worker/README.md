@@ -69,6 +69,7 @@ Use PostgreSQL 18.7 and take a separate backup. The setup role needs permission 
 | [035](../database/035_reassessment.sql) | [Updated research evidence](../services/intelligence/README.md#history-and-refresh) |
 | [036](../database/036_operations.sql) | [Operation summaries](#operation-summaries) |
 | [037](../database/037_payments.sql) | [Payment records and closed sales](../services/accounts/README.md#payment-records) |
+| [038](../database/038_payment_summary.sql) | [Payment summary](#operation-summaries) |
 
 Give each process its own login role and `CATALOG_DATABASE`. Keep credentials out of source files. Use `SSL Mode=VerifyFull` for remote connections. Use separate accounts for collection, publication, and reads. Service accounts must have no permission to administer the database, modify schemas, or grant source rights.
 
@@ -251,16 +252,23 @@ Run `SELECT * FROM projection.feed_health` with the publication connection. Each
 
 ## Operation Summaries
 
-Migration 036 creates a non-login role called `catalog_observer`. It can execute two fixed summary functions. Use a separate, unprivileged login with inherited membership in that role alone. Set `CATALOG_OBSERVER_DATABASE` with an explicit host, database and username. Use `SSL Mode=VerifyFull` outside loopback. Keep the connection string out of command history. The commands ignore `CATALOG_DATABASE`.
+Migration 036 creates a non-login role called `catalog_observer`. Migration 038 adds a payment summary to the two existing functions. Use a separate, unprivileged login with inherited membership in that role alone. Set `CATALOG_OBSERVER_DATABASE` with an explicit host, database and username. Use `SSL Mode=VerifyFull` outside loopback. Keep the connection string out of command history. The commands ignore `CATALOG_DATABASE`.
+
+Each command checks the login before reading the summary. Direct or inherited privileges on application tables, views or individual columns stop the command with exit code 1 and empty standard output. The check covers the named application schemas and new schemas managed by the migration role. It does not continuously monitor grants after the check.
 
 | Command | One JSON document |
 | --- | --- |
 | `dotnet run --project worker --no-restore -- stats` | Queued jobs, running jobs including expired leases, expired chats awaiting cleanup, due watches for active members, authorized feed checks and [publication timing](#feed-timing). `feeds.pending` counts authorized feeds with an event under their current grant. `publication.pending` includes the entire backlog, even events that have lost permission. |
 | `dotnet run --project worker --no-restore -- costs` | Counts and whole millionths of a US dollar across all retained reservations, including charges after account removal |
+| `dotnet run --project worker --no-restore -- payments` | Purchase counts, oldest valid pending age, reconciliation differences, refund mismatches and current dispute counts |
 
 Expired chats are excluded from queued and running counts. Oldest age uses valid times only. A missing age or percentile is null. A feed with no check, an invalid check time, or a check at least two days old has a separate count. Failing feeds can overlap those counts.
 
 Run `costs` on demand. It scans the reservation ledger. `spentMicros` combines settled and partially settled charges. `reservedMicros` holds reserved ceilings. `observedMicros` sums reported amounts still awaiting reconciliation and is null when none are known. Check `unknownAmounts` for missing amounts. Do not add these figures together as a bill.
+
+Run `payments` on demand with restricted access. It scans retained payment records, including those detached from an account. A refunded purchase still counts as captured. Future and infinite pending timestamps increase `invalidPendingTimes`. Without a valid pending timestamp, `oldestPendingSeconds` is null.
+
+Each distinct reconciliation receipt counts once. A currency difference takes precedence over an amount difference. These historical counts can remain after reconciliation. `refundMismatches` counts purchases whose recorded refund differs from the sum of their refund entries. Disputes count once per provider and case at the highest revision. The command reports no amounts or identifiers and changes no balances or access.
 
 Exit 0 prints one validated summary. Exit 2 indicates a configuration error. Exit 1 indicates an unavailable summary. An error produces no summary. See [command and access tests](../tests/postgres/OperationsTests.cs).
 
