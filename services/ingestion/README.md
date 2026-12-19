@@ -28,6 +28,10 @@ foreach ($entry in (Get-Content services/ingestion/approved-photos.json -Raw -En
 }
 ```
 
-Use the [photo checker](verify_photos.py) with Python and Pillow before approving a new photo. It decodes the full JPEG and checks dimensions, GPS metadata, and the SHA-256 digest. The API only serves files whose digest matches the approval record at startup. It returns `photo: null` when a photo is missing. It never substitutes another model's photo.
+Use the [photo checker](verify_photos.py) with Python and Pillow before approving a new photo. It decodes the full JPEG and checks dimensions, GPS metadata, and the SHA-256 digest. Keep originals in a trusted, read-only directory. Restrict changes to its parent directories as well. A digest verifies only the file contents.
+
+Startup verifies each original by streaming up to 16 MiB and retains its metadata. A missing file, a changed length or a changed modification time hides the photo. The API returns `photo: null` and never substitutes another model's photo. Each download checks the original again. A replacement with the same length and time can remain listed until the first failed digest check.
+
+The [catalog reader](../../worker/README.md#original-photo-import) scans approved paths every ten seconds. A single scan runs at a time. Files that still match the recorded metadata keep their last verification unless a download detected a mismatch. The `Catalog.Ingestion.Photos` meter counts verification attempts in `catalog.photo.verifications`. A completed scan replaces the index for new requests. A missing or invalid original can return after a successful scan. The demo uses a fixed index and needs a restart.
 
 The AirPods Pro 3 photo is [Airpods Modell Pro 3](https://commons.wikimedia.org/wiki/File:Airpods_Modell_Pro_3.jpg) by Burkhard Mücke, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The API serves the original JPEG without modification. Clients that use the photo must show the photographer's name, source link, and license with the image.

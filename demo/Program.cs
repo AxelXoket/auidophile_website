@@ -50,8 +50,7 @@ public static class DemoServer
         return publisher;
     }
 
-    public static WebApplication Create(int port, TimeProvider clock, CatalogPublisher? source = null,
-        NpgsqlDataSource? database = null, IReadOnlyDictionary<string, ProductPhoto>? photos = null)
+    public static WebApplication Build(int port)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration.Sources.Clear();
@@ -62,13 +61,19 @@ public static class DemoServer
             server.Limits.MaxRequestBodySize = 4096;
             server.Listen(IPAddress.Loopback, port);
         });
-        var app = builder.Build();
+        return builder.Build();
+    }
+
+    public static WebApplication Create(int port, TimeProvider clock, CatalogPublisher? source = null,
+        NpgsqlDataSource? database = null, IReadOnlyDictionary<string, ProductPhoto>? photos = null)
+    {
+        var app = Build(port);
         if (database is not null)
-            app.MapCatalog(new PostgresCatalog(database).ReadAsync, clock, photos);
+            app.MapCatalog(new PostgresCatalog(database).ReadAsync, clock, () => photos);
         else
         {
             source ??= Seed(clock.GetUtcNow(), photos);
-            app.MapCatalog((_, _) => Task.FromResult(source.Read(clock.GetUtcNow())), clock, photos);
+            app.MapCatalog((_, _) => Task.FromResult(source.Read(clock.GetUtcNow())), clock, () => photos);
         }
         return app;
     }

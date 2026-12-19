@@ -13,7 +13,8 @@ public sealed partial class CatalogTests
     {
         private readonly Process process;
 
-        public WorkerProcess(string mode, string database, bool once = false, string? input = null)
+        public WorkerProcess(string mode, string database, bool once = false, string? input = null,
+            string? photo = null, string? directory = null)
         {
             var output = new DirectoryInfo(AppContext.BaseDirectory);
             var root = output.Parent!.Parent!.Parent!.Parent!.Parent!;
@@ -31,6 +32,12 @@ public sealed partial class CatalogTests
             info.ArgumentList.Add(mode);
             if (once) info.ArgumentList.Add("--once");
             info.Environment.Clear();
+            if (photo != null)
+            {
+                info.ArgumentList.Add(photo);
+                info.Environment["CATALOG_CONTACT_SITE"] = ContactSite;
+            }
+            if (directory != null) info.Environment["CATALOG_PHOTOS"] = directory;
             foreach (var key in new[] { "PATH", "SystemRoot", "TEMP", "TMP", "DOTNET_ROOT", "DOTNET_CLI_HOME" })
                 info.Environment[key] = Environment.GetEnvironmentVariable(key);
             info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";

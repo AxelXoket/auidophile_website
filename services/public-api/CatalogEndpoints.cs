@@ -9,7 +9,7 @@ public static class CatalogEndpoints
 {
     public static void MapCatalog(this WebApplication app,
         Func<CatalogRead, CancellationToken, Task<Snapshot>> read, TimeProvider clock,
-        IReadOnlyDictionary<string, ProductPhoto>? photos = null, bool synthetic = true)
+        Func<IReadOnlyDictionary<string, ProductPhoto>?> currentPhotos, bool synthetic = true)
     {
         app.Use(async (http, next) =>
         {
@@ -31,18 +31,53 @@ public static class CatalogEndpoints
             await Results.Problem(statusCode: http.Response.StatusCode).ExecuteAsync(http);
         });
 
-        app.MapGet("/media/products/{id}/{hash}.jpg", async Task<IResult> (string id, string hash, HttpContext http) =>
+        // Hold one slot through the last response write, including slow downloads.
+        var downloads = new SemaphoreSlim(4);
+        app.Lifetime.ApplicationStopped.Register(downloads.Dispose);
+        app.MapGet("/media/products/{id}/{hash}.jpg", ServePhoto);
+
+        async Task ServePhoto(string id, string hash, HttpContext http)
         {
-            var photo = photos?.GetValueOrDefault(id);
-            if (photo is null || photo.Sha256 != hash) return Results.NotFound();
-            var snapshot = await read(new([id], null), http.RequestAborted);
-            if (!snapshot.Variants.Contains(photo.Variant) ||
-                !photo.Visible(snapshot, photo.Variant, clock.GetUtcNow(), search: false))
-                return Results.NotFound();
-            http.Response.Headers.XContentTypeOptions = "nosniff";
-            http.Response.Headers.Link = $"<{photo.Info.License}>; rel=\"license\", <{photo.Info.Source}>; rel=\"describedby\"";
-            return Results.Bytes(photo.Jpeg, "image/jpeg");
-        });
+            // Return the same busy response for every key before looking up an original.
+            if (!downloads.Wait(0))
+            {
+                http.Response.StatusCode = 503;
+                return;
+            }
+            try
+            {
+                var photos = currentPhotos();
+                var photo = photos?.GetValueOrDefault(id);
+                if (photo is null || photo.Sha256 != hash)
+                {
+                    http.Response.StatusCode = 404;
+                    return;
+                }
+                var query = new CatalogRead([id], null, Photos: photos);
+                async Task<bool> Allowed()
+                {
+                    var snapshot = await read(query, http.RequestAborted);
+                    return snapshot.Variants.Contains(photo.Variant) &&
+                        photo.Visible(snapshot, photo.Variant, clock.GetUtcNow(), search: false);
+                }
+
+                if (!await Allowed())
+                {
+                    http.Response.StatusCode = 404;
+                    return;
+                }
+                var bytes = await photo.ReadAsync(http.RequestAborted);
+                if (bytes.IsEmpty || !await Allowed())
+                {
+                    http.Response.StatusCode = 404;
+                    return;
+                }
+                http.Response.Headers.XContentTypeOptions = "nosniff";
+                http.Response.Headers.Link = $"<{photo.Info.License}>; rel=\"license\", <{photo.Info.Source}>; rel=\"describedby\"";
+                await Results.Bytes(bytes, "image/jpeg").ExecuteAsync(http);
+            }
+            finally { downloads.Release(); }
+        }
 
         var api = app.MapGroup("/api/v1");
         foreach (string route in new[] { "products", "search", "filters", "products/{id}",
@@ -57,11 +92,12 @@ public static class CatalogEndpoints
             var page = browse ? BrowseRequest.Parse(context, request.Query, route == "filters") : null;
             string[]? ids = route == "comparisons" ? await ReadIds(request) : null;
             var selection = browse ? null : ids ?? [(string)request.RouteValues["id"]!];
+            var photos = route is "products" or "search" or "products/{id}" or "comparisons" ? currentPhotos() : null;
             var query = new CatalogRead(selection,
                 route is "products/{id}/measurements" ? null :
                     new Destination(context.Market, context.ShipTo, context.Currency),
                 route == "products/{id}/price-history",
-                route is "products/{id}" or "products/{id}/measurements" or "comparisons", page);
+                route is "products/{id}" or "products/{id}/measurements" or "comparisons", page, photos);
             var snapshot = await read(query, request.HttpContext.RequestAborted);
             var now = clock.GetUtcNow();
             var view = new CatalogView(snapshot, context, now, route == "search", photos);

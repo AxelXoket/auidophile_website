@@ -9,7 +9,11 @@ Pass the language, seller market, shipping destination, and currency separately 
 
 Shared caching is disabled for all responses. Price history is not used to trigger alerts. The [HTTP checks](tests/ApiChecks.cs) start a real server on a temporary local port. See [Verification](../../README.md#verification).
 
-Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo. Direct photo requests still check the current grant, model, and file digest. Missing or withdrawn content returns 404. An unavailable catalog view returns 503.
+Product lists, searches, details, and comparisons include a `photo` field. When present, `photo.url` points to the original JPEG on the same server. Keep the [license and source](../ingestion/README.md#product-photos) visible with the photo.
+
+Direct downloads check the current grant and model before reading the file. The reader verifies the digest and checks access again before writing the response. A later withdrawal cannot retract bytes already sent. Missing or withdrawn content returns 404. An unavailable catalog view returns 503.
+
+Each server accepts four concurrent photo downloads through the response write. At capacity, every matching photo route returns 503 before looking up the key. With a 16 MiB file limit, up to 64 MiB of original bytes can be in active responses. This excludes transport buffers, other requests and memory awaiting collection.
 
 ## Paging and Filters
 
@@ -30,3 +34,5 @@ After [015](../../database/015_opinions.sql), detail and comparison responses in
 [read_model.detail](../../database/010_evidence.sql) adds approved fields to the same snapshot for detail, measurements and comparisons. Each field includes the hardware revision, units, sources, license versions and dates. A curve preserves zero values. Missing evidence yields an empty array. Only overlay curves of the same kind when neither lists the other variant in `incompatibleWith`. Check [measurement limits](tests/EvidenceChecks.cs) before rendering a comparison.
 
 The HTTP service uses [read_model.browse](../../database/011_browse.sql) to select a page or filter options. PostgreSQL computes search keys on publication. Trigrams narrow the possible spellings before a single edit is checked. The order ends with the unique variant ID. [read_model.slice](../../database/008_catalog_reads.sql) reads selected variants and destination-specific offers at the same statement timestamp. Only price history requests include historical samples. The full catalog view remains available for snapshot checks.
+
+Apply [026](../../database/026_page_grants.sql) before starting this reader. Older readers omit photos after the migration. The first query returns grants for the selected offers. When a reviewed original matches a product, one additional query resolves photo permissions for the page and rechecks every selected variant. A change to the publication or rights version, or loss of a selected variant, returns 503 without product data. Photo permission alone can expire without a version change. In that case the product remains visible without its photo and the JPEG returns 404. Search also requires permission to show the photo in search results.

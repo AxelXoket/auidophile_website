@@ -7,6 +7,11 @@ await PublicationChecks.Run();
 await ApiChecks.Run();
 await EvidenceChecks.Run();
 await PhotoChecks.Run(args.Contains("--photos"));
+if (args.Contains("--photos"))
+{
+    await PhotoDeliveryChecks.Run();
+    await PhotoImportChecks.Run();
+}
 Console.WriteLine($"failures={Check.Failed} elapsed={elapsed.ElapsedMilliseconds}ms");
 return Check.Failed == 0 ? 0 : 1;
 

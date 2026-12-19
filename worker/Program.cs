@@ -16,10 +16,10 @@ if (args is ["preview", DiscoverySources.Phone or DiscoverySources.Opra])
 }
 
 if (args is not (["collect" or "publish" or "serve" or "discover" or "expire" or "notify" or "verify" or "opinion" or "compatibility"] or
-    ["collect" or "publish" or "discover" or "expire" or "notify", "--once"]) ||
+    ["collect" or "publish" or "discover" or "expire" or "notify", "--once"] or ["photos", _]) ||
     Environment.GetEnvironmentVariable("CATALOG_DATABASE") is not { Length: > 0 } connection)
 {
-    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, collect, publish, expire, notify, verify, opinion, compatibility or serve.");
+    Console.Error.WriteLine("Set CATALOG_DATABASE and choose discover, photos, collect, publish, expire, notify, verify, opinion, compatibility or serve.");
     return 2;
 }
 var settings = new NpgsqlConnectionStringBuilder(connection);
@@ -30,6 +30,24 @@ if (settings.Host is not ("127.0.0.1" or "::1") && settings.SslMode != SslMode.V
 }
 
 await using var data = NpgsqlDataSource.Create(settings.ConnectionString);
+if (args is ["photos", var variant])
+{
+    if (Environment.GetEnvironmentVariable("CATALOG_PHOTOS") is not { Length: > 0 } directory ||
+        Environment.GetEnvironmentVariable("CATALOG_CONTACT_SITE") is not { Length: > 0 } site) return 2;
+    using var cancel = new CancellationTokenSource();
+    void Stop(object? sender, ConsoleCancelEventArgs e) { e.Cancel = true; cancel.Cancel(); }
+    Console.CancelKeyPress += Stop;
+    try
+    {
+        using var source = FeedClient.CreateTransport();
+        var result = await new PhotoImport(source, data).Fetch(variant, directory, site, cancel.Token);
+        Console.WriteLine(result);
+        return result is "stored" or "unchanged" ? 0 : 1;
+    }
+    catch (OperationCanceledException) { return 1; }
+    catch (NpgsqlException) { Console.Error.WriteLine("Photo permission unavailable."); return 1; }
+    finally { Console.CancelKeyPress -= Stop; }
+}
 if (args[0] is "verify" or "opinion" or "compatibility")
 {
     if (!Console.IsInputRedirected) return 2;
@@ -85,9 +103,11 @@ if (args[0] == "serve")
         k.Limits.MaxRequestBodySize = 4096;
         k.Listen(IPAddress.Loopback, port);
     });
-    await using var server = api.Build();
     var files = Environment.GetEnvironmentVariable("CATALOG_PHOTOS") ?? Path.Combine(AppContext.BaseDirectory, "originals");
-    server.MapCatalog(new PostgresCatalog(data).ReadAsync, TimeProvider.System, PhotoLibrary.Load(files), synthetic: false);
+    var originals = new PhotoLibrary(files);
+    api.Services.AddHostedService(_ => new PhotoRefresh(originals));
+    await using var server = api.Build();
+    server.MapCatalog(new PostgresCatalog(data).ReadAsync, TimeProvider.System, () => originals.Current, synthetic: false);
     await server.StartAsync();
     Console.WriteLine(server.Urls.Single());
     await server.WaitForShutdownAsync();
@@ -127,6 +147,16 @@ builder.Services.AddHostedService(_ => new RefreshLoop(Next, args[0] is "discove
 using var host = builder.Build();
 await host.RunAsync();
 return 0;
+
+internal sealed class PhotoRefresh(PhotoLibrary library) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+            library.Refresh(stoppingToken);
+    }
+}
 
 internal sealed class RefreshLoop(Func<CancellationToken, Task<string>> next, int idleSeconds) : BackgroundService
 {
